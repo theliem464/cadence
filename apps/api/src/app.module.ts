@@ -53,6 +53,8 @@ import {
 } from './modules/booking/booking.controller';
 import { PublicBookingController } from './modules/booking/public-booking.controller';
 import { BookingService } from './modules/booking/booking.service';
+import { CommentsController } from './modules/comments/comments.controller';
+import { CommentsService } from './modules/comments/comments.service';
 
 @Module({
   imports: [
@@ -84,6 +86,7 @@ import { BookingService } from './modules/booking/booking.service';
     BookingTypesController,
     BookingsController,
     PublicBookingController,
+    CommentsController,
   ],
   providers: [
     PrismaService,
@@ -110,6 +113,7 @@ import { BookingService } from './modules/booking/booking.service';
     PublicShareService,
     PublicHeadersInterceptor,
     BookingService,
+    CommentsService,
     { provide: APP_GUARD, useClass: OriginCsrfGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: GlobalRoleGuard },
