@@ -91,3 +91,13 @@ Redis: chỉ chứa dữ liệu tạm (phiên đang hoạt động, rate limit, 
 ## 8. CI
 
 `.github/workflows/ci.yml`: dựng PostgreSQL 16 + Redis 7 service → cài pnpm (khóa 10.34.10) → build `@cadence/shared` + `@cadence/db` → chạy test shared, test API (reset schema + migrate + seed tự động), test web → build API/worker/web. Không có bước nào dùng mock DB.
+
+## 9. Phase 3 — tính năng & lưu ý vận hành
+
+- **Note Lock**: khóa là cổng truy cập (không mã hóa E2E nội dung). Mở khóa lưu Redis `note-unlock:{sessionId}:{noteId}` (TTL 10 phút). Đặt/đổi khóa xóa mọi khóa unlock của note; 5 lần sai → khóa 15 phút (`notes.lock_locked_until`). Không có biến môi trường mới.
+- **Templates / Search / Export**: dùng bảng `templates` (4 mẫu hệ thống seed sẵn), `notes.search_vector` (trigger `simple` + `f_unaccent`) và `GET /api/v1/notes/:id/export?format=md|json|html`. Không cần cấu hình thêm.
+- **OTP điện thoại**: `POST /api/v1/auth/otp/request|verify`. Dev/test dùng `MockOtpProvider` ghi Redis list `otp:outbox` (không ghi log mã đầy đủ); production cần thay adapter gửi SMS thật trong `apps/api/src/modules/auth/otp.service.ts`. Bắt buộc `OTP_PEPPER` ≥ 16 ký tự (đã có trong `.env.example`).
+- **Web Push**: `GET/POST /api/v1/me/push-subscriptions`, `DELETE /api/v1/me/push-subscriptions/:id`. Dev/test ghi Redis list `push:outbox` (`MockPushProvider`); chưa có VAPID/service worker thật.
+- **Webhook Telegram/Zalo**: `GET/POST/PATCH/DELETE /api/v1/me/webhooks`, `POST /api/v1/me/webhooks/:id/test`. Config mã hóa AES-256-GCM (`ENCRYPTION_KEY`); host đích phải nằm trong `system_settings.webhook_allowed_hosts` (mặc định `api.telegram.org`, `openapi.zalo.me`, `oa.zalo.me`). Dev/test ghi Redis list `webhook:outbox`; production gọi API nhà cung cấp qua HTTPS (timeout 5s).
+- **Admin job queue**: `GET /api/v1/admin/jobs` (ADMIN/SUPER_ADMIN) xem counts + 20 job lỗi gần nhất của queue `email`/`maintenance` (không trả payload); `POST /api/v1/admin/jobs/:queue/:jobId/retry` thử lại job đang `failed` (audit `admin.job_retry`). API đọc BullMQ trực tiếp trên Redis — không cần worker chạy để xem hàng đợi, nhưng cần worker để job được xử lý.
+- Kiểm chứng chi tiết và các mục chưa triển khai/chưa kiểm chứng: xem `docs/phase-3-bao-cao.md`.
