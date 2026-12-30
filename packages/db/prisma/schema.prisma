@@ -1,0 +1,413 @@
+// Prisma schema — Phase 1 models.
+// Migrations are raw SQL in packages/db/migrations (source of truth for constraints,
+// triggers, GIN indexes, exclusion constraints). This schema only drives Prisma Client.
+// Tables used only by later phases (bookings, share_links, notifications, ...) are queried
+// with raw SQL or get their models added in the phase that uses them.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum global_role {
+  SUPER_ADMIN
+  ADMIN
+  USER
+}
+
+enum user_status {
+  ACTIVE
+  LOCKED
+  DISABLED
+  PENDING_DELETION
+}
+
+enum verification_type {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+  EMAIL_CHANGE
+  PHONE_CHANGE
+}
+
+enum login_method {
+  PASSWORD
+  OTP
+  OAUTH_GOOGLE
+  OAUTH_GITHUB
+  OAUTH_MICROSOFT
+  RECOVERY_CODE
+}
+
+enum resource_role {
+  OWNER
+  EDITOR
+  COMMENTER
+  VIEWER
+}
+
+enum calendar_privacy {
+  FULL_DETAILS
+  BUSY_ONLY
+  PRIVATE
+}
+
+enum event_visibility {
+  FULL_DETAILS
+  BUSY_ONLY
+  PRIVATE
+}
+
+enum event_status {
+  CONFIRMED
+  TENTATIVE
+  CANCELLED
+}
+
+model User {
+  id                  String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email               String?      @unique
+  email_verified_at   DateTime?    @db.Timestamptz(6)
+  phone               String?      @unique @db.VarChar(20)
+  phone_verified_at   DateTime?    @db.Timestamptz(6)
+  password_hash       String?
+  display_name        String       @db.VarChar(120)
+  avatar_key          String?
+  global_role         global_role  @default(USER)
+  status              user_status  @default(ACTIVE)
+  storage_quota_bytes BigInt       @default(1073741824)
+  storage_used_bytes  BigInt       @default(0)
+  password_changed_at DateTime?    @db.Timestamptz(6)
+  last_login_at       DateTime?    @db.Timestamptz(6)
+  deleted_at          DateTime?    @db.Timestamptz(6)
+  created_at          DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime     @default(now()) @db.Timestamptz(6)
+
+  @@map("users")
+}
+
+model UserPreference {
+  user_id                  String   @id @db.Uuid
+  timezone                 String   @default("Asia/Ho_Chi_Minh") @db.VarChar(64)
+  locale                   String   @default("vi") @db.VarChar(5)
+  time_format              String   @default("24h") @db.VarChar(4)
+  date_format              String   @default("DD/MM/YYYY") @db.VarChar(12)
+  week_start               String   @default("Mon") @db.VarChar(4)
+  theme                    String   @default("system") @db.VarChar(8)
+  quiet_hours_start        DateTime? @db.Time(6)
+  quiet_hours_end          DateTime? @db.Time(6)
+  default_reminder_offsets Json     @default("[1440,60,15]")
+  created_at               DateTime @default(now()) @db.Timestamptz(6)
+  updated_at               DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("user_preferences")
+}
+
+model Session {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id        String    @db.Uuid
+  family_id      String    @db.Uuid
+  device_name    String?
+  browser        String?
+  os             String?
+  ip_address     String?   @db.Inet
+  user_agent     String?
+  last_active_at DateTime  @default(now()) @db.Timestamptz(6)
+  expires_at     DateTime  @db.Timestamptz(6)
+  revoked_at     DateTime? @db.Timestamptz(6)
+  revoke_reason  String?
+  created_at     DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([user_id, revoked_at])
+  @@index([family_id])
+  @@map("sessions")
+}
+
+model RefreshToken {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  session_id     String    @db.Uuid
+  family_id      String    @db.Uuid
+  token_hash     String    @unique
+  parent_id      String?   @db.Uuid
+  replaced_by_id String?   @db.Uuid
+  issued_at      DateTime  @default(now()) @db.Timestamptz(6)
+  expires_at     DateTime  @db.Timestamptz(6)
+  used_at        DateTime? @db.Timestamptz(6)
+  revoked_at     DateTime? @db.Timestamptz(6)
+  created_at     DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([session_id])
+  @@index([family_id])
+  @@map("refresh_tokens")
+}
+
+model VerificationToken {
+  id         String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String            @db.Uuid
+  type       verification_type
+  token_hash String            @unique
+  payload    Json?
+  expires_at DateTime          @db.Timestamptz(6)
+  used_at    DateTime?         @db.Timestamptz(6)
+  created_at DateTime          @default(now()) @db.Timestamptz(6)
+
+  @@index([user_id, type])
+  @@map("verification_tokens")
+}
+
+model LoginLog {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id         String?      @db.Uuid
+  email_attempted String?
+  success         Boolean
+  method          login_method
+  ip_address      String?      @db.Inet
+  device_name     String?
+  browser         String?
+  os              String?
+  failure_reason  String?
+  is_new_ip       Boolean      @default(false)
+  is_new_device   Boolean      @default(false)
+  created_at      DateTime     @default(now()) @db.Timestamptz(6)
+
+  @@index([user_id, created_at(sort: Desc)])
+  @@map("login_logs")
+}
+
+model ResourceMember {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  folder_id   String?       @db.Uuid
+  note_id     String?       @db.Uuid
+  calendar_id String?       @db.Uuid
+  user_id     String        @db.Uuid
+  role        resource_role
+  granted_by  String        @db.Uuid
+  created_at  DateTime      @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime      @default(now()) @db.Timestamptz(6)
+
+  @@index([user_id])
+  @@index([folder_id])
+  @@index([note_id])
+  @@index([calendar_id])
+  @@map("resource_members")
+}
+
+model Folder {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  owner_id   String    @db.Uuid
+  parent_id  String?   @db.Uuid
+  name       String    @db.VarChar(200)
+  color      String?   @db.VarChar(16)
+  icon       String?   @db.VarChar(64)
+  sort_order Int       @default(0)
+  depth      Int       @default(1)
+  created_by String    @db.Uuid
+  deleted_at DateTime? @db.Timestamptz(6)
+  deleted_by String?   @db.Uuid
+  purge_at   DateTime? @db.Timestamptz(6)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([owner_id, deleted_at])
+  @@map("folders")
+}
+
+model Note {
+  id                      String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  owner_id                String    @db.Uuid
+  folder_id               String?   @db.Uuid
+  title                   String    @default("") @db.VarChar(500)
+  content_json            Json
+  content_text            String    @default("")
+  content_markdown        String?
+  version                 Int       @default(1)
+  viewer_download_enabled Boolean   @default(false)
+  is_locked               Boolean   @default(false)
+  lock_pin_hash           String?
+  lock_password_hash      String?
+  lock_failed_attempts    Int       @default(0)
+  lock_locked_until       DateTime? @db.Timestamptz(6)
+  locked_at               DateTime? @db.Timestamptz(6)
+  locked_by               String?   @db.Uuid
+  last_edited_by          String?   @db.Uuid
+  deleted_at              DateTime? @db.Timestamptz(6)
+  deleted_by              String?   @db.Uuid
+  purge_at                DateTime? @db.Timestamptz(6)
+  created_at              DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at              DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([folder_id])
+  @@index([owner_id, updated_at(sort: Desc)])
+  @@map("notes")
+}
+
+model NoteUserState {
+  note_id        String    @db.Uuid
+  user_id        String    @db.Uuid
+  is_pinned      Boolean   @default(false)
+  is_favorite    Boolean   @default(false)
+  is_archived    Boolean   @default(false)
+  last_viewed_at DateTime? @db.Timestamptz(6)
+  created_at     DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@id([note_id, user_id])
+  @@index([user_id])
+  @@map("note_user_states")
+}
+
+model Tag {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  owner_id   String   @db.Uuid
+  name       String   @db.VarChar(60)
+  color      String   @default("#64748b") @db.VarChar(16)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("tags")
+}
+
+model NoteTag {
+  note_id    String   @db.Uuid
+  tag_id     String   @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([note_id, tag_id])
+  @@index([tag_id])
+  @@map("note_tags")
+}
+
+model Calendar {
+  id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  owner_id           String           @db.Uuid
+  name               String           @db.VarChar(160)
+  color              String           @default("#3b82f6") @db.VarChar(16)
+  timezone           String           @default("Asia/Ho_Chi_Minh") @db.VarChar(64)
+  default_visibility calendar_privacy @default(FULL_DETAILS)
+  is_default         Boolean          @default(false)
+  created_at         DateTime         @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime         @default(now()) @db.Timestamptz(6)
+  deleted_at         DateTime?        @db.Timestamptz(6)
+
+  @@index([owner_id])
+  @@map("calendars")
+}
+
+model Event {
+  id                      String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  calendar_id             String            @db.Uuid
+  created_by              String            @db.Uuid
+  title                   String            @db.VarChar(300)
+  description             String?
+  location_text           String?
+  location_url            String?
+  meeting_url             String?
+  color                   String?           @db.VarChar(16)
+  is_all_day              Boolean           @default(false)
+  start_at                DateTime?         @db.Timestamptz(6)
+  end_at                  DateTime?         @db.Timestamptz(6)
+  start_date              DateTime?         @db.Date
+  end_date                DateTime?         @db.Date
+  timezone                String            @db.VarChar(64)
+  rrule                   String?
+  series_id               String            @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  recurrence_dtstart_local DateTime?         @db.Timestamp(6)
+  recurrence_tz           String?           @db.VarChar(64)
+  visibility_override     event_visibility?
+  status                  event_status      @default(CONFIRMED)
+  deleted_at              DateTime?         @db.Timestamptz(6)
+  created_at              DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at              DateTime          @default(now()) @db.Timestamptz(6)
+
+  @@index([calendar_id, start_at, end_at])
+  @@index([series_id])
+  @@map("events")
+}
+
+model AuditLog {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actor_id      String?      @db.Uuid
+  actor_role    global_role?
+  action        String
+  resource_type String?      @db.VarChar(40)
+  resource_id   String?      @db.Uuid
+  target_user_id String?     @db.Uuid
+  changes       Json         @default("{}")
+  ip_address    String?      @db.Inet
+  user_agent    String?
+  request_id    String?
+  created_at    DateTime     @default(now()) @db.Timestamptz(6)
+
+  @@index([created_at(sort: Desc)])
+  @@index([actor_id, created_at(sort: Desc)])
+  @@index([resource_type, resource_id])
+  @@map("audit_logs")
+}
+
+enum notification_type {
+  EVENT_REMINDER
+  INVITED_TO_EVENT
+  INVITED_TO_NOTE
+  BOOKING_PENDING
+  BOOKING_ACCEPTED
+  BOOKING_DECLINED
+  BOOKING_PROPOSED
+  BOOKING_CANCELLED
+  ACCESS_CHANGED
+  NEW_COMMENT
+  MENTION
+  SECURITY_ALERT
+}
+
+enum notification_channel {
+  IN_APP
+  EMAIL
+  PUSH
+  TELEGRAM
+  ZALO
+}
+
+model Notification {
+  id         String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String             @db.Uuid
+  type       notification_type
+  title      String
+  body       String
+  data       Json               @default("{}")
+  is_security Boolean           @default(false)
+  is_read    Boolean            @default(false)
+  read_at    DateTime?          @db.Timestamptz(6)
+  dedupe_key String?            @unique
+  created_at DateTime           @default(now()) @db.Timestamptz(6)
+  expires_at DateTime?          @db.Timestamptz(6)
+
+  @@index([user_id, is_read, created_at(sort: Desc)])
+  @@index([user_id, created_at(sort: Desc)])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id         String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String               @db.Uuid
+  type       notification_type
+  channel    notification_channel
+  is_enabled Boolean              @default(true)
+  created_at DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at DateTime             @default(now()) @db.Timestamptz(6)
+
+  @@unique([user_id, type, channel])
+  @@map("notification_preferences")
+}
+
+model SystemSetting {
+  key        String   @id
+  value      Json
+  updated_by String?  @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("system_settings")
+}

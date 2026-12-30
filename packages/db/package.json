@@ -1,0 +1,27 @@
+{
+  "name": "@cadence/db",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "prisma generate && tsc -p tsconfig.json",
+    "typecheck": "prisma generate && tsc -p tsconfig.json --noEmit",
+    "migrate": "node dist/migrate.js",
+    "reset": "node dist/reset.js",
+    "seed": "node dist/seed.js",
+    "test": "node -e \"console.log('no unit tests in @cadence/db')\""
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "argon2": "^0.45.3",
+    "dotenv": "^16.6.1",
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "@types/pg": "^8.15.5",
+    "prisma": "6.19.3",
+    "typescript": "^5.9.3"
+  }
+}

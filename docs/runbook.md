@@ -1,0 +1,90 @@
+# Runbook vận hành Cadence
+
+## 1. Thành phần & cổng
+
+| Thành phần | Cổng | Ghi chú |
+| --- | --- | --- |
+| web (Next.js) | 3000 | Proxy `/api/*` → `API_INTERNAL_URL` (mặc định `http://localhost:4000`) |
+| api (NestJS) | 4000 | Prefix `/api/v1`; `/healthz`, `/readyz`; OpenAPI `/api/docs`, `/api/v1/openapi.json` (không bật ở production) |
+| worker (BullMQ) | — | Queue `email` (gửi SMTP) + `maintenance` (repeat: `trash-purge` mỗi giờ; `account-purge` 02:30 hằng ngày) |
+| postgres | 5432 | PostgreSQL 16; migrations thô trong `packages/db/migrations` |
+| redis | 6379 | Rate limit, trạng thái phiên (`session:active:*`), cache mở khóa ghi chú, queue |
+| minio | 9000/9001 | S3 tương thích (dùng từ Phase 2) |
+| mailpit | 1025/8025 | SMTP dev + UI xem email |
+
+## 2. Biến môi trường quan trọng
+
+- `DATABASE_URL`, `REDIS_URL`.
+- `JWT_ACCESS_SECRET` (≥ 32 ký tự, đổi khi triển khai thật), `ENCRYPTION_KEY` (32 byte base64 — AES-256-GCM), `OTP_PEPPER` (≥ 16 ký tự).
+- `WEB_ORIGIN`, `CORS_ORIGINS` (allowlist), `COOKIE_SECURE=true` + HTTPS ở production, `COOKIE_DOMAIN` nếu cần.
+- `MAIL_HOST` rỗng → email ghi ra log/Redis outbox (`mail:outbox`); có `MAIL_HOST` + `MAIL_INLINE=false` → API đẩy job, worker gửi SMTP.
+- `ALLOW_DEMO_SEED` chỉ bật ở dev. Production: đặt `SEED_SUPER_ADMIN_EMAIL` / `SEED_SUPER_ADMIN_PASSWORD` khi chạy seed lần đầu.
+- `TRUST_PROXY=1` khi API đứng sau reverse proxy tin cậy (để lấy IP client từ `X-Forwarded-For`).
+
+> Xoay vòng secret: đổi `JWT_ACCESS_SECRET` làm mọi access token cũ mất hiệu lực (refresh vẫn dùng được); đổi `ENCRYPTION_KEY` sẽ không giải mã được token share link/TOTP đã mã hóa bằng khóa cũ (Phase 2/3) → cần kế hoạch re-encrypt trước khi xoay.
+
+## 3. Health check & log
+
+- `GET /healthz`: tiến trình sống (200 `{status:"ok"}`).
+- `GET /readyz`: kiểm tra DB (`SELECT 1`) và Redis (`PING`); 200 nếu cả hai OK, 503 nếu không.
+- API log lỗi 5xx qua Nest Logger (`requestId`, method, path, status, name, message) — **không log body, mật khẩu, token, OTP**. Worker log 1 dòng JSON `{ts, service:"worker", level, msg, ...}`.
+- Mọi response có header `X-Request-Id`; lỗi trả kèm `error.requestId` để đối chiếu log.
+
+## 4. Migration & seed
+
+```bash
+pnpm db:migrate                       # chạy file SQL mới trong packages/db/migrations (ghi vào bảng _migrations)
+pnpm db:reset                         # XÓA schema public rồi chạy lại toàn bộ migration (chỉ dev/test)
+pnpm db:seed                          # seed idempotent (bỏ qua nếu owner@cadence.local đã tồn tại)
+docker compose exec api node packages/db/dist/seed.js   # seed trong container (API tự chạy migrate khi start)
+```
+
+- Thêm migration: tạo file mới `packages/db/migrations/0008_<ten>.sql` (không sửa file đã áp dụng). Mỗi file chạy trong 1 transaction.
+- Khi dùng Prisma Client cho bảng mới: thêm model vào `packages/db/prisma/schema.prisma` rồi build lại `@cadence/db` (`prisma generate`).
+
+## 5. Sao lưu & khôi phục PostgreSQL
+
+Script: `docker/postgres/backup.sh`, `docker/postgres/restore.sh`.
+
+```bash
+# Sao lưu (Docker Compose) — giữ 14 bản gần nhất trong backups/
+sh docker/postgres/backup.sh
+
+# Sao lưu thủ công
+docker compose exec -T postgres pg_dump -U cadence -d cadence -Fc > backups/cadence-$(date +%Y%m%d-%H%M%S).dump
+
+# Khôi phục — nên dừng api/worker trước
+docker compose stop api worker
+sh docker/postgres/restore.sh backups/cadence-YYYYMMDD-HHMMSS.dump
+docker compose start api worker
+curl -fsS http://localhost:4000/readyz
+```
+
+Khôi phục vào môi trường mới: tạo PostgreSQL rỗng → `pg_restore --clean --if-exists --no-owner -U cadence -d cadence backups/<file>.dump` → chạy `node packages/db/dist/migrate.js` (để chắc chắn `_migrations` khớp) → khởi động api/worker.
+
+Redis: chỉ chứa dữ liệu tạm (phiên đang hoạt động, rate limit, queue). Mất Redis → mọi user phải đăng nhập lại (refresh token vẫn hợp lệ trong DB nhưng key `session:active` mất; đăng nhập lại sẽ tạo lại). Không cần backup Redis; bật `--appendonly yes` (mặc định trong compose) để giảm gián đoạn.
+
+## 6. Worker & job nền
+
+- `email`: đẩy từ API khi `MAIL_INLINE=false` và có `MAIL_HOST`; retry 5 lần backoff lũy thừa 5s; `jobId` = `dedupeKey` (chống gửi trùng).
+- `maintenance`:
+  - `trash-purge` (mỗi giờ): xóa vĩnh viễn note/folder có `purge_at <= now()` (cascade versions, attachments, comments, tags…); dọn refresh token/phiên/verification token hết hạn.
+  - `account-purge` (02:30): xóa user `PENDING_DELETION` có `deleted_at` quá `ACCOUNT_PURGE_DAYS` (mặc định 30).
+  - Chạy thủ công 1 lần: `node apps/worker/dist/main.js --once` (in kết quả JSON).
+- Job idempotent nhờ `deleteMany` theo điều kiện; lỗi được log `maintenance.failed` / `email.failed` và BullMQ tự retry theo cấu hình.
+
+## 7. Xử lý sự cố thường gặp
+
+| Triệu chứng | Kiểm tra / xử lý |
+| --- | --- |
+| `/readyz` 503 | `checks.database`/`checks.redis`; kiểm tra container `postgres`/`redis`, `DATABASE_URL`, `REDIS_URL`. |
+| API không start: `Migration ... failed` | Chạy `pnpm db:migrate` xem lỗi SQL; migration thất bại đã rollback từng file. |
+| User bị khóa/đổi mật khẩu nhưng token cũ vẫn dùng được | Kiểm tra Redis key `session:active:<sid>`; API kiểm tra key này mỗi request. Nếu Redis bị flush, mọi phiên cũ bị từ chối (an toàn). |
+| Nghi ngờ lộ refresh token | Thu hồi phiên: admin `POST /admin/users/:id/sessions/revoke-all`, hoặc user tự thu hồi trong Cài đặt; xoay `JWT_ACCESS_SECRET`. Audit log ghi `auth.refresh_reuse_detected`. |
+| Đầy đĩa do thùng rác | Kiểm tra `system_settings.trash_retention_days`; worker `trash-purge` chạy mỗi giờ; chạy `--once`. |
+| Email không tới | Dev: xem Mailpit `:8025` hoặc Redis list `mail:outbox` khi `MAIL_INLINE=true`; kiểm tra worker log `email.failed`. |
+| Rate limit chặn nhầm | Key Redis `rl:<bucket>:<sha256(subject)>`; xóa key hoặc chờ hết cửa sổ (login 15′, register/forgot 60′). |
+
+## 8. CI
+
+`.github/workflows/ci.yml`: dựng PostgreSQL 16 + Redis 7 service → cài pnpm (khóa 10.34.10) → build `@cadence/shared` + `@cadence/db` → chạy test shared, test API (reset schema + migrate + seed tự động), test web → build API/worker/web. Không có bước nào dùng mock DB.

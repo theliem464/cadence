@@ -1,0 +1,22 @@
+{
+  "name": "@cadence/shared",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "luxon": "^3.7.2",
+    "rrule": "^2.8.1",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/luxon": "^3.7.6",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
+}

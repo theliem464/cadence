@@ -1,0 +1,25 @@
+{
+  "name": "@cadence/worker",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "node dist/main.js",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node -e \"console.log('worker has no unit tests; verified via maintenance run')\""
+  },
+  "dependencies": {
+    "@cadence/db": "workspace:*",
+    "@cadence/shared": "workspace:*",
+    "bullmq": "^5.81.6",
+    "dotenv": "^16.6.1",
+    "ioredis": "^5.11.1",
+    "nodemailer": "^11.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "@types/nodemailer": "^8.0.2",
+    "typescript": "^5.9.3"
+  }
+}
