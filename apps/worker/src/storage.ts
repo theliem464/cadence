@@ -32,6 +32,8 @@ export function createStorageDeleter(): StorageDeleter {
       accessKeyId: process.env.S3_ACCESS_KEY ?? process.env.S3_ACCESS_KEY_ID ?? 'minioadmin',
       secretAccessKey: process.env.S3_SECRET_KEY ?? process.env.S3_SECRET_ACCESS_KEY ?? 'minioadmin',
     },
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
   });
   return {
     async deleteObject(key: string): Promise<void> {

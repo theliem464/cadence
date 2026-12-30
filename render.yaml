@@ -40,10 +40,23 @@ services:
         generateValue: true
       - key: OTP_PEPPER
         generateValue: true
+      # Supabase Storage (S3-compatible endpoint) — bucket private `cadence`
       - key: STORAGE_DRIVER
-        value: local
-      - key: STORAGE_LOCAL_DIR
-        value: /app/.data/storage
+        value: s3
+      - key: S3_ENDPOINT
+        value: https://kdmtposevnroeuhyvefh.storage.supabase.co/storage/v1/s3
+      - key: S3_PUBLIC_ENDPOINT
+        value: https://kdmtposevnroeuhyvefh.storage.supabase.co/storage/v1/s3
+      - key: S3_REGION
+        value: ap-southeast-1
+      - key: S3_BUCKET
+        value: cadence
+      - key: S3_FORCE_PATH_STYLE
+        value: "true"
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
       - key: MAIL_INLINE
         value: "true"
       - key: MAIL_HOST

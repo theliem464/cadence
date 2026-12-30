@@ -96,6 +96,9 @@ export class StorageService {
         endpoint: s3.endpoint,
         forcePathStyle: s3.forcePathStyle,
         credentials: { accessKeyId: s3.accessKey, secretAccessKey: s3.secretKey },
+        // Tương thích S3 của Supabase Storage / nhiều S3-compatible khác: không gửi/không đòi CRC32 checksum mặc định
+        requestChecksumCalculation: 'WHEN_REQUIRED',
+        responseChecksumValidation: 'WHEN_REQUIRED',
       });
     }
     return this.s3Client;
