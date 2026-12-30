@@ -106,3 +106,13 @@ Redis: chỉ chứa dữ liệu tạm (phiên đang hoạt động, rate limit, 
 - **Share link calendar**: `POST /api/v1/resources/calendars/:id/share-links` chỉ nhận `permission: "VIEW"`; khách xem qua `GET /api/v1/public/s/:token/calendar?from=&to=`. Link hết hạn được tự thu hồi khi tạo link mới.
 - **Docker Compose**: service `minio` + `minio-init` (tạo bucket `cadence`) đã thêm; api/worker đặt sẵn `STORAGE_DRIVER=s3`. **Chưa chạy thử** trong môi trường không có Docker.
 - Kiểm chứng chi tiết và các mục chưa triển khai/chưa kiểm chứng: xem `docs/phase-3-bao-cao.md` và `docs/phase-4-bao-cao.md`.
+
+## 10. Supabase — project `cadence` (region `ap-southeast-1`)
+
+- Project ref: `kdmtposevnroeuhyvefh` · URL: `https://kdmtposevnroeuhyvefh.supabase.co` · DB host: `db.kdmtposevnroeuhyvefh.supabase.co` (Postgres 17). Mật khẩu DB **không lưu trong repo** — lấy/đặt lại trong Supabase Dashboard → Project Settings → Database.
+- Đã áp dụng migration `0001`–`0009` (41 bảng, 26 enum, functions/triggers, `system_settings`, 4 template hệ thống). **Không chạy `pnpm db:migrate` lại** trên Supabase (schema đã có; runner local dùng bảng `_migrations` riêng, sẽ báo bảng đã tồn tại). Không seed tài khoản demo trên cloud (tránh mật khẩu demo công khai) — đăng ký tài khoản thật qua `/register` rồi nâng role bằng SQL nếu cần.
+- Kết nối từ app (đặt trong `.env` local/CI, không commit):
+  - Direct (IPv6): `DATABASE_URL="postgresql://postgres:<DB_PASSWORD>@db.kdmtposevnroeuhyvefh.supabase.co:5432/postgres?schema=public&sslmode=require"`
+  - Pooler session (IPv4, khuyến nghị nếu mạng không có IPv6): `DATABASE_URL="postgresql://postgres.kdmtposevnroeuhyvefh:<DB_PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?schema=public&sslmode=require"`
+- **Chặn truy cập công khai**: RLS bật trên **41/41 bảng** (không có policy → từ chối mặc định cho mọi role không phải owner); đã `REVOKE ALL` trên bảng/sequence/function/schema `public` (và `graphql_public`) khỏi `anon`, `authenticated`, `PUBLIC`; thu hồi `USAGE` schema `public`; đặt lại default privileges cho role `postgres` để bảng mới không tự cấp quyền cho `anon/authenticated`. Kiểm chứng: gọi PostgREST `/rest/v1/users` và `/rest/v1/notes` bằng anon key lẫn publishable key đều trả `401` (`42501 permission denied for schema public`). Chỉ kết nối Postgres trực tiếp (user `postgres` + mật khẩu DB) hoặc `service_role` key (bí mật, không đưa ra client) mới đọc/ghi được.
+- Lưu ý: app hiện dùng storage S3/MinIO hoặc local (`STORAGE_DRIVER`), chưa dùng Supabase Storage; Redis vẫn cần instance riêng (session, rate limit, OAuth state, collab pub/sub).
