@@ -46,6 +46,13 @@ import { PublicShareController } from './modules/sharing/public-share.controller
 import { SharingService } from './modules/sharing/sharing.service';
 import { PublicShareService } from './modules/sharing/public-share.service';
 import { PublicHeadersInterceptor } from './modules/sharing/public-headers.interceptor';
+import {
+  AvailabilityController,
+  BookingTypesController,
+  BookingsController,
+} from './modules/booking/booking.controller';
+import { PublicBookingController } from './modules/booking/public-booking.controller';
+import { BookingService } from './modules/booking/booking.service';
 
 @Module({
   imports: [
@@ -73,6 +80,10 @@ import { PublicHeadersInterceptor } from './modules/sharing/public-headers.inter
     SharingController,
     InvitesController,
     PublicShareController,
+    AvailabilityController,
+    BookingTypesController,
+    BookingsController,
+    PublicBookingController,
   ],
   providers: [
     PrismaService,
@@ -98,6 +109,7 @@ import { PublicHeadersInterceptor } from './modules/sharing/public-headers.inter
     SharingService,
     PublicShareService,
     PublicHeadersInterceptor,
+    BookingService,
     { provide: APP_GUARD, useClass: OriginCsrfGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: GlobalRoleGuard },
