@@ -35,6 +35,18 @@ export interface LoginResult extends IssuedTokens {
   newLogin: { isNewIp: boolean; isNewDevice: boolean };
 }
 
+export interface TwoFactorChallengeResult {
+  twoFactorRequired: true;
+  challengeToken: string;
+  methods: ['totp', 'recovery_code'];
+}
+
+export type LoginOutcome = LoginResult | TwoFactorChallengeResult;
+
+export function isTwoFactorChallenge(result: LoginOutcome): result is TwoFactorChallengeResult {
+  return 'twoFactorRequired' in result;
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger('Auth');
@@ -125,7 +137,7 @@ export class AuthService {
   }
 
   // ------------------------------------------------------------------ login
-  async login(input: LoginInput, meta: ClientMeta): Promise<LoginResult> {
+  async login(input: LoginInput, meta: ClientMeta): Promise<LoginOutcome> {
     const identifier = input.identifier.trim();
     const acctKey = identifier.toLowerCase();
     await this.rateLimit.enforce([
@@ -183,6 +195,14 @@ export class AuthService {
     if (!ok) {
       await logFailure(user.id, 'bad_password');
       throw ApiError.unauthenticated('INVALID_CREDENTIALS');
+    }
+
+    // Bật 2FA TOTP → chưa tạo phiên/cookie, chỉ phát challenge JWT (10 phút)
+    const totpRows = await this.prisma.$queryRaw<Array<{ enabled_at: Date | null }>>`
+      SELECT enabled_at FROM totp_secrets WHERE user_id = ${user.id}::uuid LIMIT 1`;
+    if (totpRows[0]?.enabled_at) {
+      const challengeToken = await this.sessions.createTwoFactorChallenge(user.id, 'PASSWORD');
+      return { twoFactorRequired: true, challengeToken, methods: ['totp', 'recovery_code'] };
     }
 
     // Cảnh báo IP / thiết bị mới: so với lịch sử đăng nhập thành công trước đó

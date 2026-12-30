@@ -15,6 +15,10 @@ import { HealthController } from './infra/health.controller';
 import { AuthController } from './modules/auth/auth.controller';
 import { AuthService } from './modules/auth/auth.service';
 import { SessionService } from './modules/auth/session.service';
+import { TwoFactorController } from './modules/auth/twofactor.controller';
+import { TwoFactorService } from './modules/auth/twofactor.service';
+import { OAuthController } from './modules/auth/oauth.controller';
+import { OAuthService } from './modules/auth/oauth.service';
 import { MeController } from './modules/users/me.controller';
 import { MeService } from './modules/users/me.service';
 import { PermissionService } from './modules/rbac/permission.service';
@@ -47,6 +51,8 @@ import { NotificationsService } from './modules/notifications/notifications.serv
   controllers: [
     HealthController,
     AuthController,
+    TwoFactorController,
+    OAuthController,
     MeController,
     FoldersController,
     NotesController,
@@ -67,6 +73,8 @@ import { NotificationsService } from './modules/notifications/notifications.serv
     PermissionService,
     SessionService,
     AuthService,
+    TwoFactorService,
+    OAuthService,
     MeService,
     FoldersService,
     NotesService,

@@ -73,12 +73,22 @@ export class MeService {
     const prefs = await this.prisma.userPreference.findUnique({ where: { user_id: userId } });
     const totp = await this.prisma.$queryRaw<Array<{ enabled_at: Date | null }>>`
       SELECT enabled_at FROM totp_secrets WHERE user_id = ${userId}::uuid LIMIT 1`;
+    const identities = await this.prisma.$queryRaw<
+      Array<{ provider: 'GOOGLE' | 'GITHUB' | 'MICROSOFT'; email: string | null; linked_at: Date }>
+    >`
+      SELECT provider::text AS provider, email::text AS email, linked_at
+      FROM auth_identities WHERE user_id = ${userId}::uuid ORDER BY linked_at ASC`;
     return {
       user: toPublicUser(user),
       preferences: prefs ? toPreferences(prefs) : null,
       auth: {
         hasPassword: user.password_hash !== null,
         twoFactorEnabled: Boolean(totp[0]?.enabled_at),
+        linkedProviders: identities.map((i) => ({
+          provider: i.provider,
+          email: i.email,
+          linkedAt: new Date(i.linked_at).toISOString(),
+        })),
       },
     };
   }

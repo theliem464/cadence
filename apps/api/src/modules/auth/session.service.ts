@@ -11,6 +11,17 @@ import { normalizeIp, randomToken, sha256hex } from '../../common/crypto';
 import { signCsrf } from '../../common/http';
 import { parseUserAgent } from '../../common/user-agent';
 
+export type TwoFactorMethod = 'PASSWORD' | 'OAUTH_GOOGLE' | 'OAUTH_GITHUB' | 'OAUTH_MICROSOFT';
+
+export interface TwoFactorChallengePayload {
+  sub: string;
+  typ: '2fa';
+  method: TwoFactorMethod;
+  jti: string;
+}
+
+const TWO_FACTOR_METHODS: readonly TwoFactorMethod[] = ['PASSWORD', 'OAUTH_GOOGLE', 'OAUTH_GITHUB', 'OAUTH_MICROSOFT'];
+
 export interface ClientMeta {
   ip: string | null;
   userAgent: string | null;
@@ -92,6 +103,27 @@ export class SessionService {
     await this.cacheSession(sessionId, user.id, user.global_role);
     const accessToken = await this.signAccessToken(user.id, sessionId, user.global_role);
     return { sessionId, accessToken, refreshToken: refreshRaw, csrfToken: signCsrf(sessionId) };
+  }
+
+  /** Tạo JWT challenge 2FA (10 phút) — chỉ dùng sau khi đã xác thực bước 1 (mật khẩu / OAuth). */
+  async createTwoFactorChallenge(userId: string, method: TwoFactorMethod): Promise<string> {
+    return this.jwt.signAsync(
+      { sub: userId, typ: '2fa', method, jti: randomUUID() },
+      { expiresIn: 600, algorithm: 'HS256' },
+    );
+  }
+
+  /** Xác minh chữ ký + hạn + typ của challenge token; trả null nếu không hợp lệ. */
+  async verifyTwoFactorChallenge(token: string | undefined): Promise<TwoFactorChallengePayload | null> {
+    if (!token) return null;
+    try {
+      const payload = await this.jwt.verifyAsync<TwoFactorChallengePayload>(token, { algorithms: ['HS256'] });
+      if (payload.typ !== '2fa' || !payload.sub) return null;
+      if (!TWO_FACTOR_METHODS.includes(payload.method)) return null;
+      return payload;
+    } catch {
+      return null;
+    }
   }
 
   /**
