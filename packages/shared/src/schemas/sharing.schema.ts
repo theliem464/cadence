@@ -92,4 +92,5 @@ export const inviteParamsSchema = z.object({ id: uuidSchema }).strict();
 export const inviteTokenParamsSchema = z.object({ token: z.string().min(16).max(256) }).strict();
 export const shareTokenParamsSchema = z.object({ token: z.string().min(16).max(256) }).strict();
 export const publicCommentParamsSchema = z.object({ token: z.string().min(16).max(256), commentId: uuidSchema }).strict();
+export const publicNoteParamsSchema = z.object({ token: z.string().min(16).max(256), noteId: uuidSchema }).strict();
 export const memberParamsSchema = z.object({ type: resourcePathTypeSchema, id: uuidSchema, memberId: uuidSchema }).strict();

@@ -536,6 +536,14 @@ describe('Share link công khai & khách (guest)', () => {
     expect(content.body.items.map((n: { id: string }) => n.id)).toEqual([n1.id]);
     expect(JSON.stringify(content.body)).not.toContain('Note bí mật bị khóa');
     expect(JSON.stringify(content.body)).not.toContain(nLocked.id);
+    // xem nội dung từng note trong folder qua link (note khóa bị chặn; note ngoài folder 404)
+    const noteContent = await guest.get(`${API}/public/s/${link.token}/notes/${n1.id}`);
+    expect(noteContent.status).toBe(200);
+    expect(noteContent.body).toMatchObject({ resourceType: 'note', permission: 'VIEW' });
+    expect(noteContent.body.note).toMatchObject({ id: n1.id, title: 'Note công khai 1' });
+    expect(noteContent.body.note.contentText).toContain('công khai');
+    expectError(await guest.get(`${API}/public/s/${link.token}/notes/${nLocked.id}`), 403, 'NOTE_LOCKED');
+    expectError(await guest.get(`${API}/public/s/${link.token}/notes/${outside.id}`), 404, 'NOT_FOUND');
     const items = await guest.get(`${API}/public/s/${link.token}/items`);
     expect(items.body.items).toHaveLength(1);
     // comments: thiếu noteId → 400; note khóa → 403; note ngoài folder → 404

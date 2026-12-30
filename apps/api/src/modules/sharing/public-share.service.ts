@@ -215,6 +215,14 @@ export class PublicShareService {
     return rows.map((n) => ({ id: n.id, title: n.title, updatedAt: n.updated_at.toISOString() }));
   }
 
+  /** Nội dung 1 note trong phạm vi link (link gắn note đó, hoặc note nằm trong folder của link). */
+  async noteContent(token: string, noteId: string, req: Request, res: Response) {
+    const link = await this.resolveLink(token);
+    this.ensureGuest(link, req, res);
+    const note = await this.resolveGuestNote(link, noteId);
+    return { resourceType: 'note' as const, permission: link.permission, note: await this.guestNotePayload(note.id) };
+  }
+
   async items(token: string, req: Request, res: Response) {
     const link = await this.resolveLink(token);
     this.ensureGuest(link, req, res);

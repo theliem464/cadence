@@ -19,6 +19,7 @@ import {
   guestUpdateCommentSchema,
   publicCommentParamsSchema,
   publicEditNoteSchema,
+  publicNoteParamsSchema,
   shareTokenParamsSchema,
   unlockShareLinkSchema,
   type GuestCommentInput,
@@ -71,6 +72,15 @@ export class PublicShareController {
     @RequestContext() meta: RequestMeta,
   ) {
     return this.publicShare.editContent(params.token, body, req, res, toActorMeta(meta));
+  }
+
+  @Get(':token/notes/:noteId')
+  noteContent(
+    @Param(new ZodParam(publicNoteParamsSchema)) params: { token: string; noteId: string },
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.publicShare.noteContent(params.token, params.noteId, req, res);
   }
 
   @Get(':token/items')
