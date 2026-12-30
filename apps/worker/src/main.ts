@@ -6,6 +6,7 @@ import { Queue, Worker, type Job } from 'bullmq';
 import Redis from 'ioredis';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { purgeAccounts, purgeTrash } from './purge';
+import { dispatchReminders } from './reminders';
 
 for (const candidate of [resolve(process.cwd(), '.env'), resolve(process.cwd(), '../../.env'), resolve(__dirname, '../../../.env')]) {
   loadEnv({ path: candidate, override: false });
@@ -45,6 +46,20 @@ function buildTransport(): Transporter {
   });
 }
 
+/** Hết hạn booking PENDING quá expires_at → EXPIRED (nhả slot vì EXCLUDE chỉ áp cho PENDING/ACCEPTED). */
+async function expirePendingBookings(prisma: PrismaClient): Promise<number> {
+  return prisma.$executeRaw`
+    UPDATE bookings SET status = 'EXPIRED'::booking_status, status_reason = 'expired', updated_at = now()
+    WHERE status = 'PENDING'::booking_status AND expires_at IS NOT NULL AND expires_at <= now()`;
+}
+
+/** Lời mời quá hạn 7 ngày → EXPIRED. */
+async function expireInvites(prisma: PrismaClient): Promise<number> {
+  return prisma.$executeRaw`
+    UPDATE invites SET status = 'EXPIRED'::invite_status, updated_at = now()
+    WHERE status = 'PENDING'::invite_status AND expires_at <= now()`;
+}
+
 async function main(): Promise<void> {
   if (!DATABASE_URL) throw new Error('DATABASE_URL is required');
   const runOnce = process.argv.includes('--once');
@@ -53,16 +68,20 @@ async function main(): Promise<void> {
   const connection = new Redis(REDIS_URL, { maxRetriesPerRequest: null });
 
   if (runOnce) {
-    // Chạy Maintenance một lần (dùng để kiểm chứng purge thủ công / cron ngoài)
+    // Chạy bảo trì một lần (kiểm chứng thủ công / cron ngoài)
     const trash = await purgeTrash(prisma);
     const accounts = await purgeAccounts(prisma, ACCOUNT_PURGE_DAYS);
-    log('info', 'maintenance.once', { ...trash, purgedAccounts: accounts });
+    const bookings = await expirePendingBookings(prisma);
+    const invites = await expireInvites(prisma);
+    log('info', 'maintenance.once', { ...trash, purgedAccounts: accounts, expiredBookings: bookings, expiredInvites: invites });
     await prisma.$disconnect();
     connection.disconnect();
     return;
   }
 
-  // 1) Worker gửi email qua SMTP (job do API đẩy vào queue `email`)
+  const emailQueue = new Queue<EmailJob>('email', { connection });
+
+  // 1) Worker gửi email qua SMTP (job do API/reminder đẩy vào queue `email`)
   const emailWorker = new Worker<EmailJob>(
     'email',
     async (job: Job<EmailJob>) => {
@@ -76,7 +95,7 @@ async function main(): Promise<void> {
   emailWorker.on('failed', (job, err) => log('error', 'email.failed', { jobId: job?.id, attemptsMade: job?.attemptsMade, error: err.message }));
   emailWorker.on('error', (err) => log('error', 'email.worker_error', { error: err.message }));
 
-  // 2) Worker bảo trì định kỳ: dọn thùng rác + token hết hạn + tài khoản chờ xóa
+  // 2) Worker bảo trì định kỳ: dọn thùng rác + token hết hạn + tài khoản chờ xóa + booking/invite hết hạn + nhắc nhở
   const maintenanceWorker = new Worker(
     'maintenance',
     async (job: Job) => {
@@ -90,6 +109,35 @@ async function main(): Promise<void> {
         log('info', 'maintenance.account_purge', { jobId: job.id, purgedAccounts: purged });
         return { purgedAccounts: purged };
       }
+      if (job.name === 'booking-expire') {
+        const expired = await expirePendingBookings(prisma);
+        if (expired > 0) log('info', 'maintenance.booking_expire', { jobId: job.id, expired });
+        return { expired };
+      }
+      if (job.name === 'invite-expire') {
+        const expired = await expireInvites(prisma);
+        if (expired > 0) log('info', 'maintenance.invite_expire', { jobId: job.id, expired });
+        return { expired };
+      }
+      if (job.name === 'reminder-dispatch') {
+        const result = await dispatchReminders(prisma, {
+          deps: {
+            sendEmail: async (msg) => {
+              await emailQueue.add('send', { to: msg.to, subject: msg.subject, text: msg.text, html: msg.html }, {
+                jobId: msg.dedupeKey,
+                attempts: 5,
+                backoff: { type: 'exponential', delay: 5000 },
+                removeOnComplete: 500,
+                removeOnFail: 500,
+              });
+            },
+          },
+        });
+        if (result.materialized || result.sent || result.skipped || result.failed) {
+          log('info', 'maintenance.reminder_dispatch', { jobId: job.id, ...result });
+        }
+        return result;
+      }
       log('warn', 'maintenance.unknown_job', { name: job.name });
       return null;
     },
@@ -98,16 +146,25 @@ async function main(): Promise<void> {
   maintenanceWorker.on('failed', (job, err) => log('error', 'maintenance.failed', { jobId: job?.id, name: job?.name, error: err.message }));
 
   const maintenanceQueue = new Queue('maintenance', { connection });
-  await maintenanceQueue.add('trash-purge', {}, { jobId: 'trash-purge-repeat', repeat: { pattern: '0 * * * *' }, removeOnComplete: 50, removeOnFail: 50 });
-  await maintenanceQueue.add('account-purge', {}, { jobId: 'account-purge-repeat', repeat: { pattern: '30 2 * * *' }, removeOnComplete: 50, removeOnFail: 50 });
+  const schedules: Array<{ name: string; pattern: string }> = [
+    { name: 'trash-purge', pattern: '0 * * * *' },
+    { name: 'account-purge', pattern: '30 2 * * *' },
+    { name: 'booking-expire', pattern: '* * * * *' },
+    { name: 'invite-expire', pattern: '*/10 * * * *' },
+    { name: 'reminder-dispatch', pattern: '* * * * *' },
+  ];
+  for (const s of schedules) {
+    await maintenanceQueue.add(s.name, {}, { jobId: `${s.name}-repeat`, repeat: { pattern: s.pattern }, removeOnComplete: 50, removeOnFail: 50 });
+  }
 
-  log('info', 'worker.started', { queues: ['email', 'maintenance'], schedules: ['trash-purge hourly', 'account-purge daily 02:30'] });
+  log('info', 'worker.started', { queues: ['email', 'maintenance'], schedules: schedules.map((s) => `${s.name} (${s.pattern})`) });
 
   const shutdown = async (signal: string) => {
     log('info', 'worker.shutdown', { signal });
     await emailWorker.close().catch(() => undefined);
     await maintenanceWorker.close().catch(() => undefined);
     await maintenanceQueue.close().catch(() => undefined);
+    await emailQueue.close().catch(() => undefined);
     connection.disconnect();
     await prisma.$disconnect().catch(() => undefined);
     process.exit(0);

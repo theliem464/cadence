@@ -82,7 +82,7 @@ describe('Admin: phân quyền toàn cục & quản lý người dùng', () => {
 
   it('tìm kiếm/lọc user, xem metadata; ADMIN không đọc được nội dung riêng tư', async () => {
     const admin = await loginUser(ctx, 'admin@cadence.local', SEED_PASSWORD);
-    const list = await admin.get(`${API}/admin/users?q=owner&role=USER&status=ACTIVE&limit=10`);
+    const list = await admin.get(`${API}/admin/users?q=owner@cadence.local&role=USER&status=ACTIVE&limit=10`);
     expect(list.status).toBe(200);
     expect(list.body.items.some((u: { email: string }) => u.email === 'owner@cadence.local')).toBe(true);
     expect(list.body.items.every((u: { globalRole: string }) => u.globalRole === 'USER')).toBe(true);

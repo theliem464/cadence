@@ -15,9 +15,11 @@
     "bullmq": "^5.81.6",
     "dotenv": "^16.6.1",
     "ioredis": "^5.11.1",
+    "luxon": "^3.7.2",
     "nodemailer": "^11.4.1"
   },
   "devDependencies": {
+    "@types/luxon": "^3.7.6",
     "@types/node": "^22.19.0",
     "@types/nodemailer": "^8.0.2",
     "typescript": "^5.9.3"
