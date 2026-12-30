@@ -303,6 +303,22 @@ export class NotesService {
       throw ApiError.conflict('VERSION_CONFLICT', { currentVersion: current.version });
     }
     const updated = await this.prisma.note.findUniqueOrThrow({ where: { id } });
+    // Snapshot tự động: tối đa 1 bản AUTO / 10 phút cho mỗi note (giữ lịch sử khi đang sửa liên tục)
+    try {
+      const recent = await this.prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM note_versions
+        WHERE note_id = ${id}::uuid AND kind = 'AUTO' AND created_at > now() - interval '10 minutes'
+        LIMIT 1`;
+      if (recent.length === 0) {
+        await this.prisma.$executeRaw`
+          INSERT INTO note_versions (note_id, version_number, title, content_json, content_text, created_by, kind, source_version)
+          VALUES (${id}::uuid, ${updated.version}, ${updated.title}, ${JSON.stringify(updated.content_json)}::jsonb, ${updated.content_text},
+                  ${actor.id}::uuid, 'AUTO', ${note.version})
+          ON CONFLICT (note_id, version_number) DO NOTHING`;
+      }
+    } catch {
+      // Snapshot lỗi không được làm hỏng việc lưu nội dung chính
+    }
     await this.audit.log({
       actorId: actor.id,
       actorRole: actor.role,

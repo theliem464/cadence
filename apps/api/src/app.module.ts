@@ -22,6 +22,8 @@ import { FoldersController } from './modules/folders/folders.controller';
 import { FoldersService } from './modules/folders/folders.service';
 import { NotesController } from './modules/notes/notes.controller';
 import { NotesService } from './modules/notes/notes.service';
+import { VersionsController } from './modules/notes/versions.controller';
+import { VersionsService } from './modules/notes/versions.service';
 import { TagsController } from './modules/tags/tags.controller';
 import { TagsService } from './modules/tags/tags.service';
 import { CalendarsController } from './modules/calendars/calendars.controller';
@@ -35,6 +37,11 @@ import {
   NotificationsController,
 } from './modules/notifications/notifications.controller';
 import { NotificationsService } from './modules/notifications/notifications.service';
+import { InvitesController, SharingController } from './modules/sharing/sharing.controller';
+import { PublicShareController } from './modules/sharing/public-share.controller';
+import { SharingService } from './modules/sharing/sharing.service';
+import { PublicShareService } from './modules/sharing/public-share.service';
+import { PublicHeadersInterceptor } from './modules/sharing/public-headers.interceptor';
 
 @Module({
   imports: [
@@ -50,12 +57,16 @@ import { NotificationsService } from './modules/notifications/notifications.serv
     MeController,
     FoldersController,
     NotesController,
+    VersionsController,
     TagsController,
     CalendarsController,
     EventsController,
     AdminController,
     NotificationsController,
     NotificationPrefsController,
+    SharingController,
+    InvitesController,
+    PublicShareController,
   ],
   providers: [
     PrismaService,
@@ -70,11 +81,15 @@ import { NotificationsService } from './modules/notifications/notifications.serv
     MeService,
     FoldersService,
     NotesService,
+    VersionsService,
     TagsService,
     CalendarsService,
     EventsService,
     AdminService,
     NotificationsService,
+    SharingService,
+    PublicShareService,
+    PublicHeadersInterceptor,
     { provide: APP_GUARD, useClass: OriginCsrfGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: GlobalRoleGuard },

@@ -9,6 +9,7 @@ import {
   type UpdateNotificationPrefsInput,
 } from '@cadence/shared';
 import { PrismaService } from '../../infra/prisma.service';
+import { RedisService } from '../../infra/redis.service';
 import { MailService } from '../../infra/mail.service';
 import { notificationEmailTemplate } from '../../infra/mail-templates';
 import { ApiError } from '../../common/api-error';
@@ -60,8 +61,18 @@ export class NotificationsService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
     private readonly mail: MailService,
   ) {}
+
+  /** Công tắc theo kênh: chưa có bản ghi = mặc định (IN_APP/EMAIL bật, kênh khác tắt). */
+  private async isChannelEnabled(userId: string, type: NotificationType, channel: NotificationChannel): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ is_enabled: boolean }>>`
+      SELECT is_enabled FROM notification_preferences
+      WHERE user_id = ${userId}::uuid AND type = ${type}::notification_type AND channel = ${channel}::notification_channel
+      LIMIT 1`;
+    return rows.length ? rows[0].is_enabled : DEFAULT_ENABLED[channel];
+  }
 
   /**
    * Tạo thông báo in-app (chống trùng bằng dedupe_key) + gửi email theo preference/giờ yên tĩnh.
@@ -72,56 +83,59 @@ export class NotificationsService {
     const title = input.title.slice(0, 300);
     const body = input.body.slice(0, 4000);
     const data = { ...(input.data ?? {}), ...(input.url ? { url: input.url } : {}) };
-    try {
-      const inserted = await this.prisma.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO notifications (user_id, type, title, body, data, is_security, dedupe_key)
-        VALUES (${input.userId}::uuid, ${input.type}::notification_type, ${title}, ${body}, ${JSON.stringify(data)}::jsonb,
-                ${input.isSecurity === true}, ${input.dedupeKey ?? null})
-        ON CONFLICT (dedupe_key) DO NOTHING
-        RETURNING id`;
-      if (inserted.length === 0) return; // đã gửi trước đó
-    } catch (err) {
-      this.logger.error(`Không tạo được thông báo type=${input.type}: ${(err as Error).message}`);
-      return;
-    }
-
-    if (input.email === false) return;
+    const security = input.isSecurity === true;
     try {
       const user = await this.prisma.user.findUnique({
         where: { id: input.userId },
         select: { email: true, status: true, deleted_at: true },
       });
-      if (!user || !user.email || user.deleted_at || user.status !== 'ACTIVE') return;
+      if (!user || user.deleted_at) return;
 
-      if (!input.isSecurity) {
-        const pref = await this.prisma.$queryRaw<Array<{ is_enabled: boolean }>>`
-          SELECT is_enabled FROM notification_preferences
-          WHERE user_id = ${input.userId}::uuid AND type = ${input.type}::notification_type AND channel = 'EMAIL'::notification_channel
-          LIMIT 1`;
-        const enabled = pref.length ? pref[0].is_enabled : DEFAULT_ENABLED.EMAIL;
-        if (!enabled) return;
+      const inAppEnabled = security || (await this.isChannelEnabled(input.userId, input.type, 'IN_APP'));
+      const emailPref = !security && input.email !== false && user.email && user.status === 'ACTIVE'
+        ? await this.isChannelEnabled(input.userId, input.type, 'EMAIL')
+        : security && user.email && user.status === 'ACTIVE';
+      let emailEnabled = Boolean(input.email !== false && user.email && user.status === 'ACTIVE' && emailPref);
+      if (!inAppEnabled && !emailEnabled) return;
 
+      if (inAppEnabled) {
+        const inserted = await this.prisma.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO notifications (user_id, type, title, body, data, is_security, dedupe_key)
+          VALUES (${input.userId}::uuid, ${input.type}::notification_type, ${title}, ${body}, ${JSON.stringify(data)}::jsonb,
+                  ${security}, ${input.dedupeKey ?? null})
+          ON CONFLICT (dedupe_key) DO NOTHING
+          RETURNING id`;
+        if (inserted.length === 0) return; // đã gửi trước đó
+      } else if (input.dedupeKey) {
+        // Chỉ gửi email (IN_APP tắt): vẫn chống gửi trùng bằng khóa Redis
+        const first = await this.redis.client.set(`notif:dedupe:${input.dedupeKey}`, '1', 'EX', 7 * 24 * 3600, 'NX');
+        if (first !== 'OK') return;
+      }
+
+      if (!emailEnabled) return;
+
+      if (!security) {
         const prefs = await this.prisma.$queryRaw<Array<{ timezone: string; quiet_hours_start: string | null; quiet_hours_end: string | null }>>`
           SELECT timezone,
                  to_char(quiet_hours_start, 'HH24:MI') AS quiet_hours_start,
                  to_char(quiet_hours_end, 'HH24:MI') AS quiet_hours_end
           FROM user_preferences WHERE user_id = ${input.userId}::uuid LIMIT 1`;
         if (prefs.length && isInQuietHours(new Date(), prefs[0].timezone, prefs[0].quiet_hours_start, prefs[0].quiet_hours_end)) {
-          return; // giờ yên tĩnh: vẫn có in-app, chỉ hoãn/không gửi email
+          return; // giờ yên tĩnh: vẫn có in-app, chỉ không gửi email
         }
       }
 
       const url = typeof data.url === 'string' ? `${cfg.publicWebUrl.replace(/\/+$/, '')}${data.url}` : undefined;
       const tpl = notificationEmailTemplate(title, body, url);
       await this.mail.send({
-        to: user.email,
+        to: user.email!,
         subject: tpl.subject,
         text: tpl.text,
         html: tpl.html,
         ...(input.dedupeKey ? { dedupeKey: `notif:${input.dedupeKey}` } : {}),
       });
     } catch (err) {
-      this.logger.warn(`Không gửi được email thông báo: ${(err as Error).message}`);
+      this.logger.warn(`Không gửi được thông báo: ${(err as Error).message}`);
     }
   }
 
