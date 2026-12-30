@@ -11,6 +11,8 @@ import {
 import { PrismaService } from '../../infra/prisma.service';
 import { RedisService } from '../../infra/redis.service';
 import { MailService } from '../../infra/mail.service';
+import { PushService } from './push.service';
+import { WebhooksService } from '../webhooks/webhooks.service';
 import { notificationEmailTemplate } from '../../infra/mail-templates';
 import { ApiError } from '../../common/api-error';
 import { decodeCursor, encodeCursor } from '../../common/pagination';
@@ -63,7 +65,24 @@ export class NotificationsService {
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly mail: MailService,
+    private readonly push: PushService,
+    private readonly webhooks: WebhooksService,
   ) {}
+
+  /** Kênh phụ: Web Push (nếu user bật kênh PUSH & có thiết bị) + Webhook Telegram/Zalo (theo events đã chọn). Best-effort. */
+  private async deliverSideChannels(input: NotifyInput, title: string, body: string, data: Record<string, unknown>, security: boolean): Promise<void> {
+    try {
+      const pushOn = security || (await this.isChannelEnabled(input.userId, input.type, 'PUSH'));
+      if (pushOn) await this.push.sendToUser(input.userId, { title, body, data });
+    } catch (err) {
+      this.logger.warn(`push lỗi: ${(err as Error).message}`);
+    }
+    try {
+      await this.webhooks.dispatchForUser(input.userId, input.type, `${title}\n${body}`);
+    } catch (err) {
+      this.logger.warn(`webhook lỗi: ${(err as Error).message}`);
+    }
+  }
 
   /** Công tắc theo kênh: chưa có bản ghi = mặc định (IN_APP/EMAIL bật, kênh khác tắt). */
   private async isChannelEnabled(userId: string, type: NotificationType, channel: NotificationChannel): Promise<boolean> {
@@ -96,7 +115,15 @@ export class NotificationsService {
         ? await this.isChannelEnabled(input.userId, input.type, 'EMAIL')
         : security && user.email && user.status === 'ACTIVE';
       let emailEnabled = Boolean(input.email !== false && user.email && user.status === 'ACTIVE' && emailPref);
-      if (!inAppEnabled && !emailEnabled) return;
+      if (!inAppEnabled && !emailEnabled) {
+        // Chỉ còn kênh phụ (push/webhook): vẫn chống trùng nếu có dedupeKey
+        if (input.dedupeKey) {
+          const first = await this.redis.client.set(`notif:dedupe:${input.dedupeKey}`, '1', 'EX', 7 * 24 * 3600, 'NX');
+          if (first !== 'OK') return;
+        }
+        await this.deliverSideChannels(input, title, body, data, security);
+        return;
+      }
 
       if (inAppEnabled) {
         const inserted = await this.prisma.$queryRaw<Array<{ id: string }>>`
@@ -112,7 +139,10 @@ export class NotificationsService {
         if (first !== 'OK') return;
       }
 
-      if (!emailEnabled) return;
+      if (!emailEnabled) {
+        await this.deliverSideChannels(input, title, body, data, security);
+        return;
+      }
 
       if (!security) {
         const prefs = await this.prisma.$queryRaw<Array<{ timezone: string; quiet_hours_start: string | null; quiet_hours_end: string | null }>>`
@@ -121,7 +151,8 @@ export class NotificationsService {
                  to_char(quiet_hours_end, 'HH24:MI') AS quiet_hours_end
           FROM user_preferences WHERE user_id = ${input.userId}::uuid LIMIT 1`;
         if (prefs.length && isInQuietHours(new Date(), prefs[0].timezone, prefs[0].quiet_hours_start, prefs[0].quiet_hours_end)) {
-          return; // giờ yên tĩnh: vẫn có in-app, chỉ không gửi email
+          await this.deliverSideChannels(input, title, body, data, security);
+          return; // giờ yên tĩnh: vẫn có in-app/push/webhook, chỉ không gửi email
         }
       }
 
@@ -134,6 +165,7 @@ export class NotificationsService {
         html: tpl.html,
         ...(input.dedupeKey ? { dedupeKey: `notif:${input.dedupeKey}` } : {}),
       });
+      await this.deliverSideChannels(input, title, body, data, security);
     } catch (err) {
       this.logger.warn(`Không gửi được thông báo: ${(err as Error).message}`);
     }

@@ -16,6 +16,7 @@ import { AuditService } from '../../infra/audit.service';
 import { ApiError } from '../../common/api-error';
 import { decodeCursor, encodeCursor } from '../../common/pagination';
 import type { Actor, ActorMeta, ImpactUser, MoveImpact } from '../../common/actor';
+import { tiptapToHtml, tiptapToMarkdown } from './tiptap-export';
 import { PermissionService, type AccessInfo } from '../rbac/permission.service';
 
 interface NoteRow {
@@ -563,5 +564,30 @@ export class NotesService {
       ...meta,
     });
     return { tags: (await this.tagsForNotes([noteId])).get(noteId) ?? [] };
+  }
+
+  /** Xuất nội dung note (md/json/html) — yêu cầu quyền export_content (note khóa → 403 NOTE_LOCKED). */
+  async exportNote(actor: Actor, noteId: string, format: 'md' | 'json' | 'html') {
+    await this.perms.assertAccess(actor.id, 'note', noteId, 'export_content', actor.sessionId);
+    const note = await this.prisma.note.findUnique({ where: { id: noteId } });
+    if (!note) throw ApiError.notFound();
+    if (note.deleted_at) throw ApiError.conflict('INVALID_STATE');
+    const title = note.title || 'note';
+    const safeName = title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^a-zA-Z0-9-_]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'note';
+    if (format === 'json') {
+      return {
+        filename: `${safeName}.json`, mime: 'application/json',
+        content: JSON.stringify({ title: note.title, version: note.version, contentJson: note.content_json, contentText: note.content_text, exportedAt: new Date().toISOString() }, null, 2),
+      };
+    }
+    if (format === 'html') {
+      const escTitle = title.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] ?? c));
+      return {
+        filename: `${safeName}.html`, mime: 'text/html',
+        content: `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${escTitle}</title></head><body><h1>${escTitle}</h1>${tiptapToHtml(note.content_json)}</body></html>`,
+      };
+    }
+    const md = tiptapToMarkdown(note.content_json);
+    return { filename: `${safeName}.md`, mime: 'text/markdown', content: `${note.title ? `# ${note.title}\n\n` : ''}${md}` };
   }
 }

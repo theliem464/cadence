@@ -14,6 +14,7 @@ import {
   LogOutIcon,
   MenuIcon,
   NoteIcon,
+  SearchIcon,
   SettingsIcon,
   ShieldIcon,
   SparklesIcon,
@@ -35,6 +36,8 @@ function useNavItems(me: MeResponse | undefined): NavItem[] {
   const isAdmin = me?.user.globalRole === 'ADMIN' || me?.user.globalRole === 'SUPER_ADMIN';
   const items: NavItem[] = [
     { href: '/notes', labelKey: 'nav.notes', icon: NoteIcon },
+    { href: '/search', label: { vi: 'Tìm kiếm', en: 'Search' }, icon: SearchIcon },
+    { href: '/templates', label: { vi: 'Mẫu ghi chú', en: 'Templates' }, icon: SparklesIcon },
     { href: '/calendar', labelKey: 'nav.calendar', icon: CalendarIcon },
     { href: '/bookings', label: { vi: 'Đặt lịch', en: 'Bookings' }, icon: CalendarIcon },
     { href: '/shared', label: { vi: 'Được chia sẻ', en: 'Shared with me' }, icon: NoteIcon },

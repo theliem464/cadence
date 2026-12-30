@@ -18,3 +18,4 @@ export * from './schemas/versions.schema';
 export * from './schemas/notifications.schema';
 export * from './schemas/booking.schema';
 export * from './schemas/twofactor.schema';
+export * from './schemas/phase3.schema';

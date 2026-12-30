@@ -55,6 +55,19 @@ import { PublicBookingController } from './modules/booking/public-booking.contro
 import { BookingService } from './modules/booking/booking.service';
 import { CommentsController } from './modules/comments/comments.controller';
 import { CommentsService } from './modules/comments/comments.service';
+import { NoteLockService } from './modules/notes/note-lock.service';
+import { NoteExtrasController } from './modules/notes/note-extras.controller';
+import { TemplatesController } from './modules/templates/templates.controller';
+import { TemplatesService } from './modules/templates/templates.service';
+import { SearchController } from './modules/search/search.controller';
+import { SearchService } from './modules/search/search.service';
+import { OtpController } from './modules/auth/otp.controller';
+import { OtpService } from './modules/auth/otp.service';
+import { PushService } from './modules/notifications/push.service';
+import { PushSubscriptionsController, WebhooksController } from './modules/notifications/push-webhook.controller';
+import { WebhooksService } from './modules/webhooks/webhooks.service';
+import { AdminJobsController } from './modules/admin/admin-jobs.controller';
+import { AdminJobsService } from './modules/admin/admin-jobs.service';
 
 @Module({
   imports: [
@@ -87,6 +100,13 @@ import { CommentsService } from './modules/comments/comments.service';
     BookingsController,
     PublicBookingController,
     CommentsController,
+    NoteExtrasController,
+    TemplatesController,
+    SearchController,
+    OtpController,
+    PushSubscriptionsController,
+    WebhooksController,
+    AdminJobsController,
   ],
   providers: [
     PrismaService,
@@ -114,6 +134,13 @@ import { CommentsService } from './modules/comments/comments.service';
     PublicHeadersInterceptor,
     BookingService,
     CommentsService,
+    NoteLockService,
+    TemplatesService,
+    SearchService,
+    OtpService,
+    PushService,
+    WebhooksService,
+    AdminJobsService,
     { provide: APP_GUARD, useClass: OriginCsrfGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: GlobalRoleGuard },

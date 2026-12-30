@@ -22,7 +22,7 @@ import {
 
 type ActorRole = 'SUPER_ADMIN' | 'ADMIN' | 'USER';
 type AuthedUser = { id: string; role: ActorRole; sessionId?: string };
-type LoginLogMethod = 'PASSWORD' | 'RECOVERY_CODE' | 'OAUTH_GOOGLE' | 'OAUTH_GITHUB' | 'OAUTH_MICROSOFT';
+type LoginLogMethod = 'PASSWORD' | 'OTP' | 'RECOVERY_CODE' | 'OAUTH_GOOGLE' | 'OAUTH_GITHUB' | 'OAUTH_MICROSOFT';
 
 interface TotpRow {
   user_id: string;

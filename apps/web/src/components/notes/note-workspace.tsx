@@ -59,6 +59,7 @@ import { ShareModal } from '@/components/share-modal';
 import { CommentsPanel, type CommentAnchorInput } from '@/components/comments-panel';
 import { VersionsPanel } from '@/components/versions-panel';
 import { LinkDialog, MoveDialog, TagsDialog } from './note-dialogs';
+import { ExportNoteDialog, LockNoteDialog, NoteLockedPanel } from './note-phase3-dialogs';
 
 const AUTOSAVE_DELAY_MS = 1000;
 const DRAFT_KEY_PREFIX = 'cadence.note-draft.';
@@ -127,11 +128,15 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
     const error = noteQuery.error;
     if (error instanceof ApiError && error.code === 'NOTE_LOCKED') {
       return (
-        <NoteMessagePanel
-          icon={<LockIcon className="h-7 w-7" />}
-          title={t('note.lockedTitle')}
-          description={t('note.lockedDesc')}
-        />
+        <div className="space-y-4">
+          <NoteLockedPanel noteId={noteId} onUnlocked={() => void noteQuery.refetch()} />
+          <div className="flex justify-center">
+            <Link href="/notes" className={buttonClasses('ghost', 'sm')}>
+              <ArrowLeftIcon className="h-4 w-4" />
+              {t('note.back')}
+            </Link>
+          </div>
+        </div>
       );
     }
     if (error instanceof ApiError && error.status === 404) {
@@ -228,6 +233,10 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
   const [tagsOpen, setTagsOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [lockOpen, setLockOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [lockBusy, setLockBusy] = useState(false);
+  const [templateBusy, setTemplateBusy] = useState(false);
   const [sidePanel, setSidePanel] = useState<'comments' | 'versions' | null>(null);
   const [commentAnchor, setCommentAnchor] = useState<CommentAnchorInput | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -661,9 +670,57 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
               </Button>
               <span className="mx-0.5 hidden h-5 w-px bg-line sm:inline-block" aria-hidden="true" />
               {accessState.role === 'OWNER' ? (
-                <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
-                  {locale === 'en' ? 'Share' : 'Chia sẻ'}
-                </Button>
+                <>
+                  <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
+                    {locale === 'en' ? 'Share' : 'Chia sẻ'}
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => setExportOpen(true)}>
+                    {locale === 'en' ? 'Export' : 'Xuất'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={templateBusy}
+                    onClick={() => {
+                      setTemplateBusy(true);
+                      api
+                        .post(`/notes/${noteId}/convert-to-template`, { name: (title || (locale === 'en' ? 'Template' : 'Mẫu')).slice(0, 160) })
+                        .then(() => showToast(locale === 'en' ? 'Saved as a template.' : 'Đã lưu thành mẫu ghi chú.', 'success'))
+                        .catch((err) => showToast(describeError(err, t), 'error'))
+                        .finally(() => setTemplateBusy(false));
+                    }}
+                  >
+                    {locale === 'en' ? 'Save as template' : 'Lưu thành mẫu'}
+                  </Button>
+                  {initialNote.isLocked ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={lockBusy}
+                      onClick={() => {
+                        setLockBusy(true);
+                        api
+                          .del(`/notes/${noteId}/lock`)
+                          .then(() => {
+                            void queryClient.invalidateQueries({ queryKey: queryKeys.note(noteId) });
+                            window.location.reload();
+                          })
+                          .catch((err) => {
+                            showToast(describeError(err, t), 'error');
+                            setLockBusy(false);
+                          });
+                      }}
+                    >
+                      <LockIcon className="h-4 w-4" />
+                      {locale === 'en' ? 'Remove lock' : 'Gỡ khóa'}
+                    </Button>
+                  ) : (
+                    <Button variant="secondary" size="sm" onClick={() => setLockOpen(true)}>
+                      <LockIcon className="h-4 w-4" />
+                      {locale === 'en' ? 'Lock' : 'Khóa'}
+                    </Button>
+                  )}
+                </>
               ) : null}
               <Button variant={sidePanel === 'comments' ? 'primary' : 'secondary'} size="sm" onClick={() => setSidePanel(sidePanel === 'comments' ? null : 'comments')}>
                 {locale === 'en' ? 'Comments' : 'Bình luận'}
@@ -889,6 +946,21 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
           }}
         />
       ) : null}
+
+      <LockNoteDialog
+        open={lockOpen}
+        noteId={noteId}
+        onClose={() => setLockOpen(false)}
+        onLocked={() => {
+          setLockOpen(false);
+          // Khóa xong: phiên hiện tại cũng phải mở khóa lại → tải lại để hiện màn hình mở khóa.
+          void queryClient.invalidateQueries({ queryKey: queryKeys.note(noteId) });
+          void queryClient.invalidateQueries({ queryKey: ['notes', 'list'] });
+          window.location.reload();
+        }}
+      />
+
+      <ExportNoteDialog open={exportOpen} noteId={noteId} onClose={() => setExportOpen(false)} />
 
       {/* Hộp thoại */}
       {linkOpen && editor ? (

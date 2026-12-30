@@ -11,7 +11,7 @@ import { normalizeIp, randomToken, sha256hex } from '../../common/crypto';
 import { signCsrf } from '../../common/http';
 import { parseUserAgent } from '../../common/user-agent';
 
-export type TwoFactorMethod = 'PASSWORD' | 'OAUTH_GOOGLE' | 'OAUTH_GITHUB' | 'OAUTH_MICROSOFT';
+export type TwoFactorMethod = 'PASSWORD' | 'OTP' | 'OAUTH_GOOGLE' | 'OAUTH_GITHUB' | 'OAUTH_MICROSOFT';
 
 export interface TwoFactorChallengePayload {
   sub: string;
@@ -20,7 +20,7 @@ export interface TwoFactorChallengePayload {
   jti: string;
 }
 
-const TWO_FACTOR_METHODS: readonly TwoFactorMethod[] = ['PASSWORD', 'OAUTH_GOOGLE', 'OAUTH_GITHUB', 'OAUTH_MICROSOFT'];
+const TWO_FACTOR_METHODS: readonly TwoFactorMethod[] = ['PASSWORD', 'OTP', 'OAUTH_GOOGLE', 'OAUTH_GITHUB', 'OAUTH_MICROSOFT'];
 
 export interface ClientMeta {
   ip: string | null;

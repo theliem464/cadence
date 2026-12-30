@@ -90,6 +90,7 @@ export const ERROR_MESSAGES = {
   TEMPLATE_READONLY: { vi: 'Không thể sửa template hệ thống.', en: 'System templates cannot be edited.' },
   EXPORT_IN_PROGRESS: { vi: 'Bạn đang có một yêu cầu xuất dữ liệu chưa hoàn tất.', en: 'You already have an export in progress.' },
   JOB_NOT_FOUND: { vi: 'Không tìm thấy job.', en: 'Job not found.' },
+  JOB_NOT_FAILED: { vi: 'Chỉ có thể thử lại job đang ở trạng thái lỗi.', en: 'Only failed jobs can be retried.' },
   INTERNAL_ERROR: { vi: 'Đã có lỗi xảy ra phía máy chủ.', en: 'An internal server error occurred.' },
   SERVICE_UNAVAILABLE: { vi: 'Dịch vụ tạm thời không khả dụng.', en: 'The service is temporarily unavailable.' },
 } as const;
