@@ -35,6 +35,8 @@ import {
   NotificationsController,
 } from './modules/notifications/notifications.controller';
 import { NotificationsService } from './modules/notifications/notifications.service';
+import { CommentsController } from './modules/comments/comments.controller';
+import { CommentsService } from './modules/comments/comments.service';
 
 @Module({
   imports: [
@@ -56,6 +58,7 @@ import { NotificationsService } from './modules/notifications/notifications.serv
     AdminController,
     NotificationsController,
     NotificationPrefsController,
+    CommentsController,
   ],
   providers: [
     PrismaService,
@@ -75,6 +78,7 @@ import { NotificationsService } from './modules/notifications/notifications.serv
     EventsService,
     AdminService,
     NotificationsService,
+    CommentsService,
     { provide: APP_GUARD, useClass: OriginCsrfGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: GlobalRoleGuard },
