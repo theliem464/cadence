@@ -1,0 +1,16 @@
+# Chỉ upload phần cần thiết để build web (Next.js trong apps/web + @cadence/shared)
+.tools
+backups
+node_modules
+**/node_modules
+**/.next
+**/dist
+**/.env
+**/.env.*
+**/*.log
+**/*.tsbuildinfo
+playwright-report
+test-results
+coverage
+apps/web/.vercel
+.git
