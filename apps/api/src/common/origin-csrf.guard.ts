@@ -65,6 +65,8 @@ export class OriginCsrfGuard implements CanActivate {
   private isCsrfExempt(path: string): boolean {
     const p = path.replace(/\/+$/, '');
     if (p.includes('/public/')) return true;
+    // Presigned URL mô phỏng của driver lưu trữ local (bảo vệ bằng chữ ký HMAC trong token, không dùng phiên)
+    if (p.includes('/storage/local/')) return true;
     return CSRF_EXEMPT_SUFFIXES.some((suffix) => p === suffix || p.endsWith(suffix) || p.includes(`${suffix}/`));
   }
 }

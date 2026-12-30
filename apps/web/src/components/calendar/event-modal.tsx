@@ -44,6 +44,46 @@ export interface EventDraftSeed {
 
 const STATUS_OPTIONS: EventStatus[] = ['CONFIRMED', 'TENTATIVE', 'CANCELLED'];
 const VISIBILITY_OPTIONS: Visibility[] = ['FULL_DETAILS', 'BUSY_ONLY', 'PRIVATE'];
+
+type RruleFreq = 'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
+interface ParsedRrule {
+  freq: RruleFreq;
+  interval: number;
+  byDay: string[];
+  end: 'never' | 'count' | 'until';
+  count: number;
+  until: string;
+}
+
+/** Phân tích RRULE đã lưu (vd 'FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4') để đổ vào biểu mẫu sửa chuỗi. */
+function parseRrule(rule: string | null | undefined): ParsedRrule {
+  const def: ParsedRrule = { freq: 'NONE', interval: 1, byDay: [], end: 'never', count: 10, until: '' };
+  if (!rule) return def;
+  const parts: Record<string, string> = {};
+  for (const kv of rule.replace(/^RRULE:/i, '').split(';')) {
+    const i = kv.indexOf('=');
+    if (i > 0) parts[kv.slice(0, i).trim().toUpperCase()] = kv.slice(i + 1).trim();
+  }
+  const freqRaw = (parts.FREQ ?? '').toUpperCase();
+  const freq: RruleFreq = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(freqRaw) ? (freqRaw as RruleFreq) : 'NONE';
+  const interval = Math.min(100, Math.max(1, Math.floor(Number(parts.INTERVAL ?? 1) || 1)));
+  const byDay = (parts.BYDAY ?? '')
+    .split(',')
+    .map((s) => s.trim().toUpperCase())
+    .filter((d) => ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'].includes(d));
+  let end: ParsedRrule['end'] = 'never';
+  let count = 10;
+  let until = '';
+  if (parts.COUNT) {
+    end = 'count';
+    count = Math.min(1000, Math.max(1, Math.floor(Number(parts.COUNT) || 10)));
+  } else if (parts.UNTIL) {
+    end = 'until';
+    const m = /^(\d{4})(\d{2})(\d{2})/.exec(parts.UNTIL);
+    if (m) until = `${m[1]}-${m[2]}-${m[3]}`;
+  }
+  return { freq, interval, byDay, end, count, until };
+}
 const ALLOWED_FIELDS = [
   'calendarId',
   'title',
@@ -144,12 +184,14 @@ export function EventModal({
   // ---- Phase 2: lặp lại, phạm vi sửa/xoá, người tham dự, RSVP, nhắc nhở
   const L = useL();
   const meQuery = useMe();
-  const [rruleFreq, setRruleFreq] = useState<'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY'>('NONE');
-  const [rruleInterval, setRruleInterval] = useState(1);
-  const [rruleByDay, setRruleByDay] = useState<string[]>([]);
-  const [rruleEnd, setRruleEnd] = useState<'never' | 'count' | 'until'>('never');
-  const [rruleCount, setRruleCount] = useState(10);
-  const [rruleUntil, setRruleUntil] = useState('');
+  const parsedRrule = useMemo(() => parseRrule(event?.rrule), [event?.rrule]);
+  const [rruleFreq, setRruleFreq] = useState<RruleFreq>(parsedRrule.freq);
+  const [rruleInterval, setRruleInterval] = useState(parsedRrule.interval);
+  const [rruleByDay, setRruleByDay] = useState<string[]>(parsedRrule.byDay);
+  const [rruleEnd, setRruleEnd] = useState<'never' | 'count' | 'until'>(parsedRrule.end);
+  const [rruleCount, setRruleCount] = useState(parsedRrule.count);
+  const [rruleUntil, setRruleUntil] = useState(parsedRrule.until);
+  const [rruleDirty, setRruleDirty] = useState(false);
   const [editScope, setEditScope] = useState<'single' | 'following' | 'all'>('single');
   const [attendeesText, setAttendeesText] = useState('');
   const [attendeesLoaded, setAttendeesLoaded] = useState(false);
@@ -208,7 +250,7 @@ export function EventModal({
   }
 
   function buildRrule(): string | null {
-    if (mode !== 'create' || rruleFreq === 'NONE') return null;
+    if (rruleFreq === 'NONE') return null;
     const parts = [`FREQ=${rruleFreq}`];
     if (rruleInterval > 1) parts.push(`INTERVAL=${Math.max(1, Math.floor(rruleInterval))}`);
     if (rruleFreq === 'WEEKLY' && rruleByDay.length > 0) parts.push(`BYDAY=${rruleByDay.join(',')}`);
@@ -293,6 +335,10 @@ export function EventModal({
       ? { ...common, isAllDay: true, startDate, endDate, startAt: null, endAt: null }
       : { ...common, isAllDay: false, startAt: isoStart as string, endAt: isoEnd as string, startDate: null, endDate: null };
     if (attendeesLoaded || parseAttendees().length > 0) payload.attendees = parseAttendees();
+    // Sửa RRULE của chuỗi đã tạo: chỉ áp dụng khi phạm vi "Tất cả các lần" (scope=all)
+    if (event?.isRecurring && editScope === 'all') {
+      payload.rrule = rruleDirty ? buildRrule() : (event.rrule ?? null);
+    }
     return { ok: true, payload };
   }
 
@@ -662,18 +708,22 @@ export function EventModal({
                   </label>
                 ))}
               </div>
-              <p className="mt-1 text-xs text-muted">{L('Sự kiện lặp: quy tắc lặp (RRULE) hiện chưa sửa được trong biểu mẫu này — hãy tạo chuỗi mới nếu cần đổi quy tắc.', 'Recurring event: the RRULE itself cannot be edited in this form yet — create a new series to change the rule.')}</p>
+              <p className="mt-1 text-xs text-muted">
+                {editScope === 'all'
+                  ? L('Đang sửa cả chuỗi: có thể đổi quy tắc lặp (RRULE) bên dưới. Thay đổi thời gian/quy tắc sẽ đặt lại các ngoại lệ của chuỗi.', 'Editing the whole series: you can change the RRULE below. Changing time/rule resets the series exceptions.')
+                  : L('Đổi quy tắc lặp (RRULE) chỉ áp dụng khi chọn "Tất cả các lần".', 'Changing the RRULE only applies when "All occurrences" is selected.')}
+              </p>
             </fieldset>
           ) : null}
 
-          {/* Phase 2: tạo sự kiện lặp */}
-          {mode === 'create' ? (
+          {/* Tạo sự kiện lặp (mode=create) hoặc sửa RRULE chuỗi đã tạo (mode=edit + phạm vi tất cả các lần) */}
+          {mode === 'create' || (mode === 'edit' && event?.isRecurring && editScope === 'all') ? (
             <fieldset className="space-y-3 rounded-lg border border-line p-3">
-              <legend className="px-1 text-sm font-medium text-ink">{L('Lặp lại', 'Repeat')}</legend>
+              <legend className="px-1 text-sm font-medium text-ink">{mode === 'create' ? L('Lặp lại', 'Repeat') : L('Quy tắc lặp (RRULE)', 'Recurrence rule (RRULE)')}</legend>
               <div className="grid gap-3 sm:grid-cols-3">
                 <Field id="event-rrule-freq" label={L('Tần suất', 'Frequency')}>
-                  <Select id="event-rrule-freq" value={rruleFreq} onChange={(e) => setRruleFreq(e.target.value as typeof rruleFreq)} disabled={saving}>
-                    <option value="NONE">{L('Không lặp', 'Does not repeat')}</option>
+                  <Select id="event-rrule-freq" value={rruleFreq} onChange={(e) => { setRruleFreq(e.target.value as RruleFreq); setRruleDirty(true); }} disabled={saving}>
+                    <option value="NONE">{mode === 'edit' ? L('Không lặp (chuyển thành sự kiện đơn)', 'Does not repeat (convert to single event)') : L('Không lặp', 'Does not repeat')}</option>
                     <option value="DAILY">{L('Hàng ngày', 'Daily')}</option>
                     <option value="WEEKLY">{L('Hàng tuần', 'Weekly')}</option>
                     <option value="MONTHLY">{L('Hàng tháng', 'Monthly')}</option>
@@ -683,10 +733,10 @@ export function EventModal({
                 {rruleFreq !== 'NONE' ? (
                   <>
                     <Field id="event-rrule-interval" label={L('Mỗi (khoảng)', 'Every')}>
-                      <Input id="event-rrule-interval" type="number" min={1} max={100} value={rruleInterval} onChange={(e) => setRruleInterval(Number(e.target.value))} disabled={saving} />
+                      <Input id="event-rrule-interval" type="number" min={1} max={100} value={rruleInterval} onChange={(e) => { setRruleInterval(Number(e.target.value)); setRruleDirty(true); }} disabled={saving} />
                     </Field>
                     <Field id="event-rrule-end" label={L('Kết thúc', 'Ends')}>
-                      <Select id="event-rrule-end" value={rruleEnd} onChange={(e) => setRruleEnd(e.target.value as typeof rruleEnd)} disabled={saving}>
+                      <Select id="event-rrule-end" value={rruleEnd} onChange={(e) => { setRruleEnd(e.target.value as typeof rruleEnd); setRruleDirty(true); }} disabled={saving}>
                         <option value="never">{L('Không bao giờ', 'Never')}</option>
                         <option value="count">{L('Sau số lần', 'After N times')}</option>
                         <option value="until">{L('Đến ngày', 'On date')}</option>
@@ -706,7 +756,10 @@ export function EventModal({
                         key={code}
                         type="button"
                         aria-pressed={on}
-                        onClick={() => setRruleByDay((prev) => (on ? prev.filter((d) => d !== code) : [...prev, code]))}
+                        onClick={() => {
+                          setRruleByDay((prev) => (on ? prev.filter((d) => d !== code) : [...prev, code]));
+                          setRruleDirty(true);
+                        }}
                         className={cn('rounded-lg border px-2.5 py-1 text-sm font-medium', on ? 'border-accent bg-accent text-accent-fg' : 'border-line bg-panel text-ink')}
                       >
                         {L(vi, en)}
@@ -717,12 +770,12 @@ export function EventModal({
               ) : null}
               {rruleFreq !== 'NONE' && rruleEnd === 'count' ? (
                 <Field id="event-rrule-count" label={L('Số lần lặp', 'Number of occurrences')}>
-                  <Input id="event-rrule-count" type="number" min={1} max={1000} value={rruleCount} onChange={(e) => setRruleCount(Number(e.target.value))} className="max-w-[10rem]" disabled={saving} />
+                  <Input id="event-rrule-count" type="number" min={1} max={1000} value={rruleCount} onChange={(e) => { setRruleCount(Number(e.target.value)); setRruleDirty(true); }} className="max-w-[10rem]" disabled={saving} />
                 </Field>
               ) : null}
               {rruleFreq !== 'NONE' && rruleEnd === 'until' ? (
                 <Field id="event-rrule-until" label={L('Lặp đến hết ngày', 'Repeat until')}>
-                  <Input id="event-rrule-until" type="date" value={rruleUntil} onChange={(e) => setRruleUntil(e.target.value)} className="max-w-[14rem]" disabled={saving} />
+                  <Input id="event-rrule-until" type="date" value={rruleUntil} onChange={(e) => { setRruleUntil(e.target.value); setRruleDirty(true); }} className="max-w-[14rem]" disabled={saving} />
                 </Field>
               ) : null}
               {rruleFreq !== 'NONE' ? <p className="text-xs text-muted">{L('Chuỗi lặp giữ đúng giờ địa phương kể cả khi đổi giờ mùa hè (DST).', 'Recurrence keeps the local wall-clock time across DST changes.')}</p> : null}

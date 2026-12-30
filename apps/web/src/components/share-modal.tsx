@@ -116,7 +116,7 @@ export function ShareModal({
 
   const tabs: Array<{ id: Tab; label: string }> = [
     { id: 'members', label: L('Thành viên', 'Members') },
-    ...(type !== 'calendars' ? [{ id: 'link' as Tab, label: L('Link công khai', 'Public link') }] : []),
+    { id: 'link', label: L('Link công khai', 'Public link') },
     { id: 'activity', label: L('Hoạt động', 'Activity') },
   ];
 
@@ -342,6 +342,7 @@ function LinkTab({
 }) {
   const L = useL();
   const { showToast } = useToast();
+  const isCalendar = type === 'calendars';
   const [permission, setPermission] = useState<'VIEW' | 'COMMENT' | 'EDIT'>('VIEW');
   const [password, setPassword] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
@@ -371,10 +372,10 @@ function LinkTab({
     setError(null);
     try {
       const res = await api.post<ShareLinkRow & { token: string; url: string }>(`${base}/share-links`, {
-        permission,
+        permission: isCalendar ? 'VIEW' : permission,
         ...(password.trim() ? { password: password.trim() } : {}),
         ...(expiresAt ? { expiresAt: new Date(expiresAt).toISOString() } : {}),
-        allowAttachmentDownload: allowDownload,
+        allowAttachmentDownload: isCalendar ? false : allowDownload,
       });
       setCreated({ id: res.id, token: res.token, url: res.url });
       setPassword('');
@@ -461,10 +462,10 @@ function LinkTab({
           {editId === active.id ? (
             <div className="mt-3 grid gap-2 rounded-md bg-panel-2 p-3 sm:grid-cols-2">
               <Field id="link-edit-perm" label={L('Quyền', 'Permission')}>
-                <Select id="link-edit-perm" value={editPermission} onChange={(e) => setEditPermission(e.target.value as typeof editPermission)}>
+                <Select id="link-edit-perm" value={isCalendar ? 'VIEW' : editPermission} onChange={(e) => setEditPermission(e.target.value as typeof editPermission)} disabled={isCalendar}>
                   <option value="VIEW">{L(PERM_LABEL.VIEW.vi, PERM_LABEL.VIEW.en)}</option>
-                  <option value="COMMENT">{L(PERM_LABEL.COMMENT.vi, PERM_LABEL.COMMENT.en)}</option>
-                  <option value="EDIT">{L(PERM_LABEL.EDIT.vi, PERM_LABEL.EDIT.en)}</option>
+                  {!isCalendar ? <option value="COMMENT">{L(PERM_LABEL.COMMENT.vi, PERM_LABEL.COMMENT.en)}</option> : null}
+                  {!isCalendar ? <option value="EDIT">{L(PERM_LABEL.EDIT.vi, PERM_LABEL.EDIT.en)}</option> : null}
                 </Select>
               </Field>
               <Field id="link-edit-exp" label={L('Hết hạn (tuỳ chọn)', 'Expiry (optional)')}>
@@ -476,9 +477,11 @@ function LinkTab({
               <label className="flex items-center gap-2 text-sm text-ink">
                 <input type="checkbox" checked={editClearPassword} onChange={(e) => setEditClearPassword(e.target.checked)} /> {L('Xoá mật khẩu', 'Remove password')}
               </label>
-              <label className="flex items-center gap-2 text-sm text-ink">
-                <input type="checkbox" checked={editAllow} onChange={(e) => setEditAllow(e.target.checked)} /> {L('Cho phép tải tệp đính kèm', 'Allow attachment downloads')}
-              </label>
+              {!isCalendar ? (
+                <label className="flex items-center gap-2 text-sm text-ink">
+                  <input type="checkbox" checked={editAllow} onChange={(e) => setEditAllow(e.target.checked)} /> {L('Cho phép tải tệp đính kèm', 'Allow attachment downloads')}
+                </label>
+              ) : null}
               <div className="sm:col-span-2">
                 <Button
                   variant="primary"
@@ -486,8 +489,8 @@ function LinkTab({
                   onClick={() =>
                     void run(async () => {
                       const payload: Record<string, unknown> = {
-                        permission: editPermission,
-                        allowAttachmentDownload: editAllow,
+                        permission: isCalendar ? 'VIEW' : editPermission,
+                        allowAttachmentDownload: isCalendar ? false : editAllow,
                         expiresAt: editExpires ? new Date(editExpires).toISOString() : null,
                       };
                       if (editClearPassword) payload.password = null;
@@ -508,10 +511,10 @@ function LinkTab({
           <h3 className="text-sm font-semibold text-ink">{L('Tạo link công khai', 'Create public link')}</h3>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field id="link-perm" label={L('Quyền của khách', 'Guest permission')}>
-              <Select id="link-perm" value={permission} onChange={(e) => setPermission(e.target.value as typeof permission)}>
+              <Select id="link-perm" value={isCalendar ? 'VIEW' : permission} onChange={(e) => setPermission(e.target.value as typeof permission)} disabled={isCalendar}>
                 <option value="VIEW">{L(PERM_LABEL.VIEW.vi, PERM_LABEL.VIEW.en)}</option>
-                <option value="COMMENT">{L(PERM_LABEL.COMMENT.vi, PERM_LABEL.COMMENT.en)}</option>
-                <option value="EDIT">{L(PERM_LABEL.EDIT.vi, PERM_LABEL.EDIT.en)}</option>
+                {!isCalendar ? <option value="COMMENT">{L(PERM_LABEL.COMMENT.vi, PERM_LABEL.COMMENT.en)}</option> : null}
+                {!isCalendar ? <option value="EDIT">{L(PERM_LABEL.EDIT.vi, PERM_LABEL.EDIT.en)}</option> : null}
               </Select>
             </Field>
             <Field id="link-exp" label={L('Hết hạn (tuỳ chọn)', 'Expiry (optional)')}>
@@ -520,14 +523,20 @@ function LinkTab({
             <Field id="link-pw" label={L('Mật khẩu (tuỳ chọn, ≥ 6 ký tự)', 'Password (optional, ≥ 6 chars)')}>
               <Input id="link-pw" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
             </Field>
-            <label className="flex items-center gap-2 self-end text-sm text-ink">
-              <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} /> {L('Cho phép tải tệp đính kèm', 'Allow attachment downloads')}
-            </label>
+            {!isCalendar ? (
+              <label className="flex items-center gap-2 self-end text-sm text-ink">
+                <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} /> {L('Cho phép tải tệp đính kèm', 'Allow attachment downloads')}
+              </label>
+            ) : null}
           </div>
           <Button variant="primary" onClick={() => void create()}>
             {L('Tạo link', 'Create link')}
           </Button>
-          <p className="text-xs text-muted">{L('Khách không xem được lịch sử phiên bản, danh sách thành viên và không thể xoá/chia sẻ tiếp.', 'Guests cannot see version history or members and cannot delete or re-share.')}</p>
+          <p className="text-xs text-muted">
+            {isCalendar
+              ? L('Link lịch công khai chỉ cho phép xem sự kiện. Sự kiện PRIVATE bị ẩn, sự kiện BUSY_ONLY chỉ hiển thị khung giờ bận.', 'Public calendar links are view-only. PRIVATE events are hidden; BUSY_ONLY events show only their busy time block.')
+              : L('Khách không xem được lịch sử phiên bản, danh sách thành viên và không thể xoá/chia sẻ tiếp.', 'Guests cannot see version history or members and cannot delete or re-share.')}
+          </p>
         </div>
       )}
 

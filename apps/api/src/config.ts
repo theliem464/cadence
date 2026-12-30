@@ -51,6 +51,29 @@ export const cfg = {
     inline: bool(process.env.MAIL_INLINE, false),
   },
   otpProvider: process.env.OTP_PROVIDER ?? 'mock',
+  storage: {
+    driver: (process.env.STORAGE_DRIVER ?? 'local') === 's3' ? ('s3' as const) : ('local' as const),
+    localDir: process.env.STORAGE_LOCAL_DIR || resolve(process.cwd(), '.tools/storage'),
+    s3: {
+      endpoint: process.env.S3_ENDPOINT ?? '',
+      publicEndpoint: process.env.S3_PUBLIC_ENDPOINT || process.env.S3_ENDPOINT || '',
+      region: process.env.S3_REGION ?? 'us-east-1',
+      accessKey: process.env.S3_ACCESS_KEY ?? process.env.S3_ACCESS_KEY_ID ?? 'minioadmin',
+      secretKey: process.env.S3_SECRET_KEY ?? process.env.S3_SECRET_ACCESS_KEY ?? 'minioadmin',
+      bucket: process.env.S3_BUCKET ?? 'cadence',
+      forcePathStyle: bool(process.env.S3_FORCE_PATH_STYLE, true),
+    },
+  },
+  push: {
+    provider: process.env.PUSH_PROVIDER ?? '',
+    vapidPublicKey: process.env.VAPID_PUBLIC_KEY ?? '',
+    vapidPrivateKey: process.env.VAPID_PRIVATE_KEY ?? '',
+    vapidSubject: process.env.VAPID_SUBJECT || 'mailto:admin@cadence.local',
+  },
+  collab: {
+    /** URL WebSocket công khai cho trình duyệt; mặc định ws://localhost:<API_PORT>/collab */
+    publicUrl: process.env.COLLAB_PUBLIC_URL || `ws://localhost:${process.env.API_PORT ?? 4000}/collab`,
+  },
   logLevel: process.env.LOG_LEVEL ?? 'info',
 } as const;
 

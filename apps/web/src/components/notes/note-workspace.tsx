@@ -21,6 +21,10 @@ import { TaskItem } from '@tiptap/extension-task-item';
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight';
 import { Link as TiptapLink } from '@tiptap/extension-link';
 import { Placeholder } from '@tiptap/extension-placeholder';
+import { Collaboration } from '@tiptap/extension-collaboration';
+import { HocuspocusProvider } from '@hocuspocus/provider';
+import * as Y from 'yjs';
+import { prosemirrorJSONToYXmlFragment } from 'y-prosemirror';
 import { api, ApiError, describeError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { canEditContent, folderName } from '@/lib/folders';
@@ -60,6 +64,7 @@ import { CommentsPanel, type CommentAnchorInput } from '@/components/comments-pa
 import { VersionsPanel } from '@/components/versions-panel';
 import { LinkDialog, MoveDialog, TagsDialog } from './note-dialogs';
 import { ExportNoteDialog, LockNoteDialog, NoteLockedPanel } from './note-phase3-dialogs';
+import { NoteAttachmentsPanel } from './note-attachments';
 
 const AUTOSAVE_DELAY_MS = 1000;
 const DRAFT_KEY_PREFIX = 'cadence.note-draft.';
@@ -237,19 +242,31 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
   const [exportOpen, setExportOpen] = useState(false);
   const [lockBusy, setLockBusy] = useState(false);
   const [templateBusy, setTemplateBusy] = useState(false);
-  const [sidePanel, setSidePanel] = useState<'comments' | 'versions' | null>(null);
+  const [sidePanel, setSidePanel] = useState<'comments' | 'versions' | 'files' | null>(null);
   const [commentAnchor, setCommentAnchor] = useState<CommentAnchorInput | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmPermanent, setConfirmPermanent] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // ----- đồng soạn thảo realtime (Hocuspocus + Yjs): bật/tắt theo phiên làm việc
+  const [editorSeed, setEditorSeed] = useState<unknown>(initialNote.contentJson);
+  const [collab, setCollab] = useState<{ ydoc: Y.Doc; provider: HocuspocusProvider; readOnly: boolean } | null>(null);
+  const [collabBusy, setCollabBusy] = useState(false);
+  const [collabSynced, setCollabSynced] = useState(false);
+  const [collabError, setCollabError] = useState<string | null>(null);
+  const collabRef = useRef<{ ydoc: Y.Doc; provider: HocuspocusProvider } | null>(null);
+  const collabReadOnlyRef = useRef(false);
+  collabReadOnlyRef.current = collab?.readOnly ?? false;
+  const collabYdoc = collab?.ydoc ?? null;
+
   // ----- trình soạn thảo TipTap
-  const editor = useEditor({
+  const editor = useEditor(
+    {
     immediatelyRender: false,
     editable: canEditContent(initialNote.role) && !initialNote.isDeleted,
     extensions: [
-      StarterKit.configure({ codeBlock: false }),
+      StarterKit.configure(collabYdoc ? { codeBlock: false, history: false } : { codeBlock: false }),
       Underline,
       TextStyle,
       Color,
@@ -269,8 +286,9 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
         HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' },
       }),
       Placeholder.configure({ placeholder: () => tRef.current('note.bodyPlaceholder') }),
+      ...(collabYdoc ? [Collaboration.configure({ document: collabYdoc, field: 'default' })] : []),
     ],
-    content: initialNote.contentJson as unknown as Content,
+    content: collabYdoc ? undefined : (editorSeed as Content),
     editorProps: {
       attributes: {
         class: 'tiptap',
@@ -278,9 +296,13 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
       },
     },
     onUpdate: ({ editor: current }) => {
+      // Người xem chỉ đọc trong phiên đồng soạn không được tự động lưu (server sẽ từ chối)
+      if (collabReadOnlyRef.current) return;
       markChanged({ contentJson: current.getJSON() });
     },
-  });
+    },
+    [collabYdoc, editorSeed],
+  );
 
   // Bật/tắt chỉnh sửa theo quyền & trạng thái thùng rác.
   useEffect(() => {
@@ -439,9 +461,14 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
     setLinkOpen(true);
   }
 
-  function applyLink(href: string) {
+  function applyLink(href: string, text?: string) {
     if (!editor) return;
-    editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
+    if (editor.state.selection.empty && text) {
+      // Không có đoạn chọn: chèn liên kết với tiêu đề lấy từ xem trước
+      editor.chain().focus().insertContent({ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }).run();
+    } else {
+      editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
+    }
     setLinkOpen(false);
   }
 
@@ -501,6 +528,143 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
       setReloading(false);
     }
   }
+
+  // ----- đồng soạn thảo realtime
+  async function startCollab() {
+    setCollabBusy(true);
+    setCollabError(null);
+    try {
+      // Lưu nốt thay đổi đang chờ để tài liệu cộng tác khởi tạo từ nội dung mới nhất
+      try {
+        await saveNowRef.current();
+      } catch {
+        /* bỏ qua */
+      }
+      if (editor && !editor.isDestroyed) setEditorSeed(editor.getJSON());
+      const ticket = await api.post<{ token: string; documentName: string; url: string; readOnly: boolean }>(
+        `/notes/${noteId}/collab-token`,
+      );
+      const ydoc = new Y.Doc();
+      const isEn = locale === 'en';
+      const provider = new HocuspocusProvider({
+        url: ticket.url,
+        name: ticket.documentName,
+        token: ticket.token,
+        document: ydoc,
+        onSynced: (data: { state: boolean }) => {
+          if (data.state) setCollabSynced(true);
+        },
+        onDisconnect: () => setCollabSynced(false),
+        onAuthenticationFailed: () => {
+          setCollabSynced(false);
+          setCollabError(
+            isEn
+              ? 'Live collaboration authentication failed. Your session or access may have changed — reload the page.'
+              : 'Xác thực đồng soạn thảo thất bại. Phiên đăng nhập hoặc quyền truy cập có thể đã thay đổi — hãy tải lại trang.',
+          );
+        },
+      });
+      collabRef.current = { ydoc, provider };
+      setCollabSynced(false);
+      setCollab({ ydoc, provider, readOnly: ticket.readOnly });
+    } catch (err) {
+      setCollabError(describeError(err, t));
+    } finally {
+      setCollabBusy(false);
+    }
+  }
+
+  async function stopCollab() {
+    setCollabBusy(true);
+    const cur = collabRef.current;
+    collabRef.current = null;
+    if (cur) {
+      try {
+        cur.provider.destroy();
+      } catch {
+        /* ignore */
+      }
+      try {
+        cur.ydoc.destroy();
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      const fresh = await api.get<NoteFull>(`/notes/${noteId}`);
+      const s = saveRef.current;
+      if (s.timer) {
+        clearTimeout(s.timer);
+        s.timer = null;
+      }
+      s.version = fresh.version;
+      s.title = fresh.title ?? '';
+      s.contentJson = fresh.contentJson;
+      s.seq = 0;
+      s.savedSeq = 0;
+      s.conflict = false;
+      s.saving = false;
+      s.paused = false;
+      setTitle(s.title);
+      setVersion(fresh.version);
+      setEditorSeed(fresh.contentJson);
+      queryClient.setQueryData(queryKeys.note(noteId), fresh);
+      setStatus('saved');
+    } catch {
+      /* giữ nguyên nội dung hiện có */
+    }
+    setCollab(null);
+    setCollabSynced(false);
+    setCollabError(null);
+    setCollabBusy(false);
+  }
+
+  // Khi tài liệu Yjs đã sync: nếu tài liệu trống (lần đầu) thì khởi tạo từ nội dung note hiện tại
+  useEffect(() => {
+    if (!collab || !editor || !collabSynced) return;
+    const frag = collab.ydoc.getXmlFragment('default');
+    if (frag.length === 0) {
+      const seedDoc = editorSeed as { content?: unknown[] } | null;
+      if (seedDoc && typeof seedDoc === 'object' && Array.isArray(seedDoc.content) && seedDoc.content.length > 0) {
+        try {
+          prosemirrorJSONToYXmlFragment(editor.schema, editorSeed as never, frag);
+          window.setTimeout(() => {
+            if (!unmountedRef.current && editor && !editor.isDestroyed && !collabReadOnlyRef.current) {
+              markChanged({ contentJson: editor.getJSON() });
+            }
+          }, 250);
+        } catch {
+          setCollabError(
+            locale === 'en'
+              ? 'Could not seed the collaboration document from the current note content.'
+              : 'Không thể khởi tạo tài liệu cộng tác từ nội dung ghi chú hiện tại.',
+          );
+        }
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collab, editor, collabSynced]);
+
+  // Dọn provider/Y.Doc khi rời trang
+  useEffect(
+    () => () => {
+      const cur = collabRef.current;
+      collabRef.current = null;
+      if (cur) {
+        try {
+          cur.provider.destroy();
+        } catch {
+          /* ignore */
+        }
+        try {
+          cur.ydoc.destroy();
+        } catch {
+          /* ignore */
+        }
+      }
+    },
+    [],
+  );
 
   async function toggleState(patch: Partial<NoteState>) {
     if (statePending) return;
@@ -627,6 +791,25 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
             </Badge>
           ) : null}
           {!canEdit && !isDeleted ? <Badge variant="info">{t(accessState.role === 'COMMENTER' ? 'role.COMMENTER' : 'role.VIEWER')}</Badge> : null}
+          {collab ? (
+            <Badge variant={collabSynced ? 'success' : 'warn'}>
+              {collab.readOnly
+                ? collabSynced
+                  ? locale === 'en'
+                    ? 'Live view (read-only)'
+                    : 'Đang xem trực tiếp (chỉ đọc)'
+                  : locale === 'en'
+                    ? 'Connecting…'
+                    : 'Đang kết nối…'
+                : collabSynced
+                  ? locale === 'en'
+                    ? 'Live co-editing'
+                    : 'Đang đồng soạn thảo'
+                  : locale === 'en'
+                    ? 'Connecting…'
+                    : 'Đang kết nối…'}
+            </Badge>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('note.actions')}>
@@ -722,11 +905,27 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
                   )}
                 </>
               ) : null}
+              <Button variant={collab ? 'primary' : 'secondary'} size="sm" loading={collabBusy} onClick={() => (collab ? void stopCollab() : void startCollab())}>
+                {collab
+                  ? collab.readOnly
+                    ? locale === 'en'
+                      ? 'Stop live view'
+                      : 'Dừng xem trực tiếp'
+                    : locale === 'en'
+                      ? 'Stop co-editing'
+                      : 'Dừng đồng soạn'
+                  : locale === 'en'
+                    ? 'Co-edit live'
+                    : 'Đồng soạn thảo'}
+              </Button>
               <Button variant={sidePanel === 'comments' ? 'primary' : 'secondary'} size="sm" onClick={() => setSidePanel(sidePanel === 'comments' ? null : 'comments')}>
                 {locale === 'en' ? 'Comments' : 'Bình luận'}
               </Button>
               <Button variant={sidePanel === 'versions' ? 'primary' : 'secondary'} size="sm" onClick={() => setSidePanel(sidePanel === 'versions' ? null : 'versions')}>
                 {locale === 'en' ? 'History' : 'Lịch sử'}
+              </Button>
+              <Button variant={sidePanel === 'files' ? 'primary' : 'secondary'} size="sm" onClick={() => setSidePanel(sidePanel === 'files' ? null : 'files')}>
+                {locale === 'en' ? 'Files' : 'Tệp'}
               </Button>
               {canEdit && editor ? (
                 <Button
@@ -778,6 +977,8 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
           ) : null}
         </div>
       </div>
+
+      {collabError ? <Alert variant="error">{collabError}</Alert> : null}
 
       {/* Thẻ đang gắn */}
       {noteTags.length > 0 ? (
@@ -913,7 +1114,17 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
         <div className="rounded-xl border border-line bg-panel p-4 sm:p-5">
           <div className="mb-3 flex items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-ink">
-              {sidePanel === 'comments' ? (locale === 'en' ? 'Comments' : 'Bình luận') : locale === 'en' ? 'Version history' : 'Lịch sử phiên bản'}
+              {sidePanel === 'comments'
+                ? locale === 'en'
+                  ? 'Comments'
+                  : 'Bình luận'
+                : sidePanel === 'versions'
+                  ? locale === 'en'
+                    ? 'Version history'
+                    : 'Lịch sử phiên bản'
+                  : locale === 'en'
+                    ? 'Attachments'
+                    : 'Tệp đính kèm'}
             </h2>
             <Button variant="ghost" size="sm" onClick={() => setSidePanel(null)}>
               {locale === 'en' ? 'Close' : 'Đóng'}
@@ -927,8 +1138,10 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
               anchor={commentAnchor}
               onAnchorConsumed={() => setCommentAnchor(null)}
             />
-          ) : (
+          ) : sidePanel === 'versions' ? (
             <VersionsPanel noteId={noteId} canEdit={canEdit} onRestored={() => void reloadFromServer()} />
+          ) : (
+            <NoteAttachmentsPanel noteId={noteId} canEdit={canEdit} />
           )}
         </div>
       ) : null}

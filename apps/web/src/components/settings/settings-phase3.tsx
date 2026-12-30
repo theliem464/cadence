@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, describeError } from '@/lib/api';
 import { useL } from '@/lib/p2';
+import { disableWebPushOnThisDevice, enableWebPush, pushSupported } from '@/lib/push';
 import { Alert, Badge, Button, Field, Input, Select } from '@/components/ui';
 
 const EVENT_TYPES: Array<{ id: string; vi: string; en: string }> = [
@@ -59,6 +60,61 @@ export function SettingsPhase3() {
   const [subsLoading, setSubsLoading] = useState(true);
   const [subsError, setSubsError] = useState<string | null>(null);
   const [subsNotice, setSubsNotice] = useState<string | null>(null);
+  const [vapidKey, setVapidKey] = useState('');
+  const [vapidEnabled, setVapidEnabled] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [canPush, setCanPush] = useState(false);
+
+  useEffect(() => {
+    setCanPush(pushSupported());
+    api
+      .get<{ publicKey: string; enabled: boolean }>('/me/push-subscriptions/vapid-public-key')
+      .then((res) => {
+        setVapidKey(res.publicKey);
+        setVapidEnabled(res.enabled && Boolean(res.publicKey));
+      })
+      .catch(() => setVapidEnabled(false));
+  }, []);
+
+  async function enablePush() {
+    setPushBusy(true);
+    setSubsError(null);
+    setSubsNotice(null);
+    try {
+      const label = typeof navigator !== 'undefined' ? navigator.userAgent.split(') ')[0].slice(-40) : undefined;
+      await enableWebPush(vapidKey, label);
+      setSubsNotice(L('Đã bật thông báo đẩy trên trình duyệt này.', 'Push notifications enabled in this browser.'));
+      loadSubs();
+    } catch (err) {
+      const code = (err as Error).message;
+      if (code === 'PERMISSION_DENIED') {
+        setSubsError(L('Trình duyệt đã từ chối quyền thông báo. Hãy bật lại quyền thông báo cho trang này trong cài đặt trình duyệt.', 'Notification permission was denied. Re-enable notifications for this site in your browser settings.'));
+      } else if (code === 'UNSUPPORTED') {
+        setSubsError(L('Trình duyệt này không hỗ trợ Web Push.', 'This browser does not support Web Push.'));
+      } else if (code === 'NO_VAPID_KEY') {
+        setSubsError(L('Máy chủ chưa cấu hình khóa VAPID cho Web Push.', 'The server has not configured VAPID keys for Web Push.'));
+      } else {
+        setSubsError(describeError(err, (k) => k));
+      }
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function disablePushHere() {
+    setPushBusy(true);
+    setSubsError(null);
+    setSubsNotice(null);
+    try {
+      await disableWebPushOnThisDevice();
+      setSubsNotice(L('Đã tắt thông báo đẩy trên trình duyệt này.', 'Push notifications disabled in this browser.'));
+      loadSubs();
+    } catch (err) {
+      setSubsError(describeError(err, (k) => k));
+    } finally {
+      setPushBusy(false);
+    }
+  }
 
   const loadSubs = useCallback(() => {
     setSubsLoading(true);
@@ -212,11 +268,25 @@ export function SettingsPhase3() {
         )}
       >
         {subsError ? <Alert variant="error" className="mb-2">{subsError}</Alert> : null}
+        {subsNotice ? <Alert variant="success" className="mb-2">{subsNotice}</Alert> : null}
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <Button variant="primary" size="sm" loading={pushBusy} disabled={!canPush || !vapidEnabled} onClick={() => void enablePush()}>
+            {L('Bật thông báo đẩy trên trình duyệt này', 'Enable push notifications in this browser')}
+          </Button>
+          <Button variant="ghost" size="sm" loading={pushBusy} disabled={!canPush} onClick={() => void disablePushHere()}>
+            {L('Tắt trên trình duyệt này', 'Disable in this browser')}
+          </Button>
+          {!canPush ? (
+            <span className="text-xs text-muted">{L('Trình duyệt không hỗ trợ Web Push / Service Worker.', 'This browser does not support Web Push / Service Worker.')}</span>
+          ) : !vapidEnabled ? (
+            <span className="text-xs text-muted">{L('Máy chủ chưa cấu hình VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY.', 'The server has not configured VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY.')}</span>
+          ) : null}
+        </div>
         {subsLoading ? (
           <p className="text-sm text-muted">{L('Đang tải…', 'Loading…')}</p>
         ) : subs.length === 0 ? (
           <p className="text-sm text-muted">
-            {L('Chưa có thiết bị nào được đăng ký trong trình duyệt này.', 'No devices have been registered from this browser yet.')}
+            {L('Chưa có thiết bị nào được đăng ký.', 'No devices have been registered yet.')}
           </p>
         ) : (
           <ul className="space-y-2">

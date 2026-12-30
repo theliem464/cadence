@@ -81,4 +81,4 @@ Bộ test API tự reset schema DB `cadence_test`, chạy toàn bộ migration t
 | --- | --- |
 | 1. MVP | Hoàn thành & kiểm chứng — xem [`docs/phase-1-bao-cao.md`](docs/phase-1-bao-cao.md) |
 | 2. Collaboration | Hoàn thành & kiểm chứng — xem [`docs/phase-2-bao-cao.md`](docs/phase-2-bao-cao.md) (một số mục UI chưa kiểm chứng tương tác trình duyệt, ghi rõ trong báo cáo) |
-| 3. Advanced | Hoàn thành phần cốt lõi & kiểm chứng — xem [`docs/phase-3-bao-cao.md`](docs/phase-3-bao-cao.md) (Storage/attachments, Realtime Yjs, Web Push thật, UI admin jobs và kiểm chứng trình duyệt chưa triển khai/chưa kiểm chứng, ghi rõ trong báo cáo) |
+| 3. Advanced | Hoàn thành phần cốt lõi & bổ sung — xem [`docs/phase-3-bao-cao.md`](docs/phase-3-bao-cao.md) và [`docs/phase-4-bao-cao.md`](docs/phase-4-bao-cao.md) (Storage/attachments, Realtime Yjs/Hocuspocus, Web Push VAPID + service worker, UI admin jobs, share link calendar, kéo-thả/resize lịch, sửa RRULE chuỗi, Share folder). Còn "Chưa kiểm chứng": MinIO/S3 thật, gửi Web Push tới trình duyệt thật, tương tác trình duyệt cho UI mới, Docker/CI/Playwright/WCAG |

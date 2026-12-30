@@ -19,14 +19,40 @@ export function LinkDialog({
   onClose,
 }: {
   initialUrl: string;
-  onApply: (href: string) => void;
+  onApply: (href: string, text?: string) => void;
   onRemove: () => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
   const [url, setUrl] = useState(initialUrl);
   const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ title: string | null; description: string | null; image: string | null; siteName: string | null; embedAllowed: boolean } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const hasExisting = initialUrl.trim().length > 0;
+
+  async function loadPreview() {
+    const trimmed = url.trim();
+    const href = normalizeLinkUrl(trimmed);
+    if (!href) {
+      setPreviewError(t('editor.linkInvalid'));
+      return;
+    }
+    setPreviewLoading(true);
+    setPreviewError(null);
+    try {
+      const res = await api.post<{ title: string | null; description: string | null; image: string | null; siteName: string | null; embedAllowed: boolean }>(
+        '/link-preview',
+        { url: href },
+      );
+      setPreview(res);
+    } catch (err) {
+      setPreview(null);
+      setPreviewError(describeError(err, t));
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -41,7 +67,7 @@ export function LinkDialog({
       setError(t('editor.linkInvalid'));
       return;
     }
-    onApply(href);
+    onApply(href, preview?.title ?? undefined);
   }
 
   return (
@@ -86,6 +112,8 @@ export function LinkDialog({
             onChange={(event) => {
               setUrl(event.target.value);
               if (error) setError(null);
+              setPreview(null);
+              setPreviewError(null);
             }}
             placeholder={t('editor.linkUrlPlaceholder')}
             error={Boolean(error)}
@@ -96,6 +124,32 @@ export function LinkDialog({
             required
           />
         </Field>
+        <div>
+          <Button type="button" variant="secondary" size="sm" loading={previewLoading} onClick={() => void loadPreview()}>
+            Xem trước liên kết
+          </Button>
+          {previewError ? (
+            <p className="mt-2 text-xs font-medium text-red-600 dark:text-red-400" role="alert">
+              {previewError}
+            </p>
+          ) : null}
+          {preview ? (
+            <div className="mt-2 overflow-hidden rounded-lg border border-line bg-panel-2/50">
+              {preview.image ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={preview.image} alt="" className="max-h-36 w-full object-cover" loading="lazy" referrerPolicy="no-referrer" />
+              ) : null}
+              <div className="space-y-0.5 p-2.5">
+                <p className="text-sm font-semibold text-ink">{preview.title ?? '(Không có tiêu đề)'}</p>
+                {preview.description ? <p className="line-clamp-3 text-xs text-muted">{preview.description}</p> : null}
+                <p className="text-[0.7rem] text-muted">
+                  {preview.siteName ?? ''}
+                  {preview.embedAllowed ? `${preview.siteName ? ' · ' : ''}có thể nhúng` : ''}
+                </p>
+              </div>
+            </div>
+          ) : null}
+        </div>
       </form>
     </Modal>
   );

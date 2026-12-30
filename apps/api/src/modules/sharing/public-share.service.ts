@@ -3,12 +3,14 @@ import type { Request, Response } from 'express';
 import { randomUUID } from 'crypto';
 import argon2 from 'argon2';
 import { z } from 'zod';
-import { sanitizeTiptapDoc, TiptapValidationError, type GuestCommentInput, type PublicEditNoteInput } from '@cadence/shared';
+import { sanitizeTiptapDoc, TiptapValidationError, type GuestCommentInput, type PublicCalendarQuery, type PublicEditNoteInput } from '@cadence/shared';
 import { PrismaService } from '../../infra/prisma.service';
 import { RateLimitService } from '../../infra/rate-limit.service';
 import { SettingsService } from '../../infra/settings.service';
 import { AuditService } from '../../infra/audit.service';
+import { StorageService } from '../../infra/storage.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { EventsService } from '../events/events.service';
 import { ApiError } from '../../common/api-error';
 import { sha256hex } from '../../common/crypto';
 import type { ActorMeta } from '../../common/actor';
@@ -55,6 +57,8 @@ export class PublicShareService {
     private readonly settings: SettingsService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
+    private readonly events: EventsService,
+    private readonly storage: StorageService,
   ) {}
 
   // ------------------------------------------------------------------ link + guest session
@@ -68,7 +72,7 @@ export class PublicShareService {
     if (!link) throw ApiError.notFound();
     if (link.is_revoked) throw ApiError.notFound();
     if (link.expires_at && link.expires_at.getTime() <= Date.now()) throw ApiError.notFound();
-    if (!link.folder_id && !link.note_id) throw ApiError.notFound(); // link gắn calendar không phục vụ công khai
+    if (!link.folder_id && !link.note_id && !link.calendar_id) throw ApiError.notFound();
     const enabled = await this.settings.get<boolean>('public_share_links_enabled');
     if (!enabled) throw ApiError.notFound();
     return link;
@@ -122,6 +126,26 @@ export class PublicShareService {
         hasPassword: link.password_hash !== null,
         expiresAt: link.expires_at ? link.expires_at.toISOString() : null,
         allowAttachmentDownload: link.allow_attachment_download,
+      };
+    }
+    if (link.calendar_id) {
+      const rows = await this.prisma.$queryRaw<
+        Array<{ id: string; name: string; color: string; timezone: string; updated_at: Date; deleted_at: Date | null }>
+      >`SELECT id, name, color, timezone, updated_at, deleted_at FROM calendars WHERE id = ${link.calendar_id}::uuid LIMIT 1`;
+      const calendar = rows[0];
+      if (!calendar || calendar.deleted_at) throw ApiError.notFound();
+      return {
+        resourceType: 'calendar',
+        resourceId: calendar.id,
+        title: calendar.name,
+        color: calendar.color,
+        timezone: calendar.timezone,
+        locked: false,
+        updatedAt: calendar.updated_at.toISOString(),
+        permission: link.permission,
+        hasPassword: link.password_hash !== null,
+        expiresAt: link.expires_at ? link.expires_at.toISOString() : null,
+        allowAttachmentDownload: false,
       };
     }
     const rows = await this.prisma.$queryRaw<Array<{ id: string; name: string; updated_at: Date; deleted_at: Date | null }>>`
@@ -193,6 +217,18 @@ export class PublicShareService {
     if (link.note_id) {
       return { resourceType: 'note' as const, permission: link.permission, note: await this.guestNotePayload(link.note_id) };
     }
+    if (link.calendar_id) {
+      const rows = await this.prisma.$queryRaw<
+        Array<{ id: string; name: string; color: string; timezone: string; default_visibility: string; deleted_at: Date | null; updated_at: Date }>
+      >`SELECT id, name, color, timezone, default_visibility::text AS default_visibility, deleted_at, updated_at FROM calendars WHERE id = ${link.calendar_id}::uuid LIMIT 1`;
+      const calendar = rows[0];
+      if (!calendar || calendar.deleted_at) throw ApiError.notFound();
+      return {
+        resourceType: 'calendar' as const,
+        permission: link.permission,
+        calendar: { id: calendar.id, name: calendar.name, color: calendar.color, timezone: calendar.timezone, updatedAt: calendar.updated_at.toISOString() },
+      };
+    }
     const folderRows = await this.prisma.$queryRaw<Array<{ id: string; name: string; deleted_at: Date | null; updated_at: Date }>>`
       SELECT id, name, deleted_at, updated_at FROM folders WHERE id = ${link.folder_id}::uuid LIMIT 1`;
     const folder = folderRows[0];
@@ -241,6 +277,73 @@ export class PublicShareService {
     const folder = folderRows[0];
     if (!folder || folder.deleted_at) throw ApiError.notFound();
     return { items: await this.listFolderNoteItems(folder.id), permission: link.permission };
+  }
+
+  /** Sự kiện lịch công khai trong khoảng [from, to): áp privacy (FULL_DETAILS đầy đủ, BUSY_ONLY chỉ khung bận, PRIVATE ẩn). */
+  async calendar(token: string, query: PublicCalendarQuery, req: Request, res: Response) {
+    const link = await this.resolveLink(token);
+    this.ensureGuest(link, req, res);
+    if (!link.calendar_id) throw ApiError.notFound();
+    const rows = await this.prisma.$queryRaw<
+      Array<{ id: string; name: string; color: string; timezone: string; deleted_at: Date | null }>
+    >`SELECT id, name, color, timezone, deleted_at FROM calendars WHERE id = ${link.calendar_id}::uuid LIMIT 1`;
+    const cal = rows[0];
+    if (!cal || cal.deleted_at) throw ApiError.notFound();
+    const events = await this.events.listPublicCalendar(cal.id, query.from, query.to);
+    await this.touch(link.id);
+    return {
+      resourceType: 'calendar' as const,
+      permission: link.permission,
+      calendar: { id: cal.id, name: cal.name, color: cal.color, timezone: cal.timezone },
+      events,
+    };
+  }
+
+  /** Khách tải tệp đính kèm qua link công khai (chỉ khi link bật allowAttachmentDownload; tôn trọng note khóa). */
+  async attachmentDownload(token: string, attachmentId: string, req: Request, res: Response) {
+    const link = await this.resolveLink(token);
+    this.ensureGuest(link, req, res);
+    if (!link.allow_attachment_download) throw ApiError.forbidden('DOWNLOAD_FORBIDDEN');
+    if (!link.note_id && !link.folder_id) throw ApiError.notFound();
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        id: string;
+        note_id: string;
+        file_key: string;
+        file_name: string;
+        mime_type: string;
+        size_bytes: bigint;
+        status: string;
+        deleted_at: Date | null;
+        note_deleted_at: Date | null;
+        note_locked: boolean;
+        folder_id: string | null;
+      }>
+    >`
+      SELECT a.id, a.note_id, a.file_key, a.file_name, a.mime_type, a.size_bytes, a.status::text AS status, a.deleted_at,
+             n.deleted_at AS note_deleted_at, n.is_locked AS note_locked, n.folder_id
+      FROM attachments a JOIN notes n ON n.id = a.note_id
+      WHERE a.id = ${attachmentId}::uuid LIMIT 1`;
+    const row = rows[0];
+    if (!row || row.deleted_at || row.status !== 'READY' || row.note_deleted_at) throw ApiError.notFound();
+    const inScope = link.note_id ? row.note_id === link.note_id : row.folder_id === link.folder_id;
+    if (!inScope) throw ApiError.notFound();
+    if (row.note_locked) throw ApiError.forbidden('NOTE_LOCKED');
+    const signed = await this.storage.presignDownload(row.file_key, {
+      mimeType: row.mime_type,
+      fileName: row.file_name,
+      disposition: 'attachment',
+      expiresIn: 300,
+    });
+    await this.touch(link.id);
+    return {
+      url: signed.url,
+      method: signed.method,
+      expiresAt: signed.expiresAt,
+      fileName: row.file_name,
+      mimeType: row.mime_type,
+      sizeBytes: Number(row.size_bytes),
+    };
   }
 
   async editContent(token: string, body: PublicEditNoteInput, req: Request, res: Response, meta: ActorMeta) {

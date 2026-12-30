@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import webpush from 'web-push';
 import type { CreatePushSubscriptionInput } from '@cadence/shared';
 import { ApiError } from '../../common/api-error';
 import { cfg } from '../../config';
@@ -12,41 +13,101 @@ export interface PushPayload {
   data?: Record<string, unknown>;
 }
 
-interface PushSubscriptionRow {
-  id: string;
+export interface PushSubscriptionTarget {
   endpoint: string;
   p256dh: string;
-  auth_secret: Buffer;
+  authSecret: Buffer;
 }
 
-/** Interface nhà cung cấp push (Web Push / Mobile Push). */
+/** Interface nhà cung cấp push (Web Push thật / mock cho dev-test). */
 export interface PushProvider {
-  send(sub: { endpoint: string; p256dh: string; authSecret: Buffer }, payload: PushPayload): Promise<void>;
+  readonly kind: 'webpush' | 'mock';
+  send(sub: PushSubscriptionTarget, payload: PushPayload): Promise<void>;
+}
+
+/** Web Push thật qua VAPID (web-push → FCM/APNs/Mozilla autopush). */
+export class WebPushProvider implements PushProvider {
+  readonly kind = 'webpush' as const;
+  private readonly sender: typeof webpush.sendNotification;
+  private readonly vapid: { subject: string; publicKey: string; privateKey: string };
+
+  constructor(
+    vapid: { subject: string; publicKey: string; privateKey: string },
+    sender: typeof webpush.sendNotification = webpush.sendNotification.bind(webpush),
+  ) {
+    this.vapid = vapid;
+    this.sender = sender;
+  }
+
+  async send(sub: PushSubscriptionTarget, payload: PushPayload): Promise<void> {
+    const body = JSON.stringify({
+      title: payload.title,
+      body: payload.body,
+      data: payload.data ?? {},
+      ...(typeof payload.data?.url === 'string' ? { url: payload.data.url } : {}),
+    });
+    await this.sender(
+      { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.authSecret.toString('base64url') } },
+      body,
+      {
+        vapidDetails: this.vapid,
+        TTL: 3600,
+        urgency: 'normal',
+      },
+    );
+  }
 }
 
 /**
- * Provider mặc định cho dev/test: ghi payload vào Redis list `push:outbox`.
- * Adapter Web Push thật (VAPID + web-push + service worker) chưa được cấu hình trong môi trường này.
+ * Provider dev/test: ghi payload vào Redis list `push:outbox` (không gửi ra mạng).
+ * Dùng khi thiếu VAPID key hoặc PUSH_PROVIDER=mock.
  */
 @Injectable()
 export class MockPushProvider implements PushProvider {
+  readonly kind = 'mock' as const;
   private readonly logger = new Logger('PushProvider');
   constructor(private readonly redis: RedisService) {}
-  async send(sub: { endpoint: string; p256dh: string }, payload: PushPayload): Promise<void> {
+  async send(sub: PushSubscriptionTarget, payload: PushPayload): Promise<void> {
     await this.redis.client.lpush('push:outbox', JSON.stringify({ endpoint: sub.endpoint, ...payload, at: new Date().toISOString() }));
     await this.redis.client.ltrim('push:outbox', 0, 99);
     this.logger.log(`push (mock) → ${sub.endpoint.slice(0, 40)}… title="${payload.title}"`);
   }
 }
 
+interface PushSubscriptionRow {
+  id: string;
+  endpoint: string;
+  p256dh: string;
+  auth_secret: Buffer;
+  failure_count: number;
+}
+
 @Injectable()
 export class PushService {
-  private readonly provider: PushProvider;
+  private readonly logger = new Logger('Push');
+  private provider: PushProvider;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
   ) {
-    this.provider = new MockPushProvider(redis);
+    const p = cfg.push;
+    if (p.provider === 'mock' || !p.vapidPublicKey || !p.vapidPrivateKey) {
+      this.provider = new MockPushProvider(redis);
+    } else {
+      webpush.setVapidDetails(p.vapidSubject, p.vapidPublicKey, p.vapidPrivateKey);
+      this.provider = new WebPushProvider({ subject: p.vapidSubject, publicKey: p.vapidPublicKey, privateKey: p.vapidPrivateKey });
+    }
+  }
+
+  /** Cho phép test thay transport (ví dụ giả lập lỗi 410 Gone). */
+  useProvider(provider: PushProvider): void {
+    this.provider = provider;
+  }
+
+  getVapidPublicKey(): { publicKey: string; enabled: boolean; transport: 'webpush' | 'mock' } {
+    const p = cfg.push;
+    return { publicKey: p.vapidPublicKey, enabled: Boolean(p.vapidPublicKey && p.vapidPrivateKey), transport: this.provider.kind };
   }
 
   async list(userId: string) {
@@ -74,20 +135,26 @@ export class PushService {
     return { ok: true as const };
   }
 
-  /** Gửi push tới mọi thiết bị đang hoạt động của user; lỗi tăng failure_count và tự tắt sau 5 lần. */
+  /**
+   * Gửi push tới mọi thiết bị đang hoạt động của user.
+   * Lỗi 404/410 (subscription hết hạn) → tắt ngay; lỗi khác → tăng failure_count và tự tắt sau 5 lần.
+   */
   async sendToUser(userId: string, payload: PushPayload): Promise<number> {
     const subs = await this.prisma.$queryRaw<PushSubscriptionRow[]>`
-      SELECT id, endpoint, p256dh, auth_secret FROM push_subscriptions WHERE user_id = ${userId}::uuid AND is_active = true LIMIT 20`;
+      SELECT id, endpoint, p256dh, auth_secret, failure_count FROM push_subscriptions WHERE user_id = ${userId}::uuid AND is_active = true LIMIT 20`;
     let sent = 0;
     for (const sub of subs) {
       try {
         await this.provider.send({ endpoint: sub.endpoint, p256dh: sub.p256dh, authSecret: sub.auth_secret }, payload);
         await this.prisma.$executeRaw`UPDATE push_subscriptions SET last_success_at = now(), failure_count = 0 WHERE id = ${sub.id}::uuid`;
         sent += 1;
-      } catch {
+      } catch (err) {
+        const statusCode = (err as { statusCode?: number }).statusCode;
+        const gone = statusCode === 404 || statusCode === 410;
+        this.logger.warn(`push lỗi (${statusCode ?? 'network'}) tới ${sub.endpoint.slice(0, 40)}…: ${(err as Error).message.slice(0, 120)}`);
         await this.prisma.$executeRaw`
           UPDATE push_subscriptions SET failure_count = failure_count + 1,
-            is_active = CASE WHEN failure_count + 1 >= 5 THEN false ELSE is_active END, updated_at = now()
+            is_active = CASE WHEN ${gone} OR failure_count + 1 >= 5 THEN false ELSE is_active END, updated_at = now()
           WHERE id = ${sub.id}::uuid`;
       }
     }

@@ -9,6 +9,7 @@ import { parseReminderOffsets } from '@/lib/format';
 import { fieldErrorMap } from '@/lib/form-errors';
 import { preferencesOf, useMe } from '@/lib/hooks';
 import { useI18n } from '@/lib/i18n';
+import { useL } from '@/lib/p2';
 import { queryKeys } from '@/lib/query';
 import { useTheme } from '@/lib/theme';
 import type {
@@ -21,7 +22,7 @@ import type {
   WeekStart,
 } from '@/lib/types';
 import { useToast } from '@/components/toast';
-import { Alert, Badge, Button, Field, Input, PageSpinner, Select, cn } from '@/components/ui';
+import { Alert, Badge, Button, Field, Input, PageSpinner, Select, buttonClasses, cn } from '@/components/ui';
 import { DangerSection, LoginLogsSection, SessionsSection } from './settings-security';
 import { SettingsPhase2 } from './settings-phase2';
 import { SettingsPhase3 } from './settings-phase3';
@@ -66,6 +67,7 @@ function Section({
 // ------------------------------------------------------------------ Hồ sơ
 function ProfileSection({ me }: { me: MeResponse }) {
   const { t } = useI18n();
+  const L = useL();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const user = me.user;
@@ -74,6 +76,54 @@ function ProfileSection({ me }: { me: MeResponse }) {
   const [nameError, setNameError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+
+  async function onAvatarSelected(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setAvatarError(null);
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+      setAvatarError(L('Chỉ hỗ trợ ảnh PNG, JPEG, WebP hoặc GIF.', 'Only PNG, JPEG, WebP or GIF images are supported.'));
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setAvatarError(L('Ảnh đại diện tối đa 5 MB.', 'Avatar image must be 5 MB or smaller.'));
+      return;
+    }
+    setAvatarBusy(true);
+    try {
+      const pre = await api.post<{ key: string; uploadUrl: string; headers: Record<string, string> }>('/me/avatar/presign', {
+        fileName: file.name || 'avatar',
+        mimeType: file.type,
+        sizeBytes: file.size,
+      });
+      const put = await fetch(pre.uploadUrl, { method: 'PUT', headers: pre.headers, body: file });
+      if (!put.ok) throw new Error('UPLOAD_FAILED');
+      await api.post('/me/avatar/complete', { key: pre.key });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.me });
+      showToast(L('Đã cập nhật ảnh đại diện.', 'Avatar updated.'), 'success');
+    } catch (err) {
+      setAvatarError(describeError(err, t));
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function removeAvatar() {
+    setAvatarError(null);
+    setAvatarBusy(true);
+    try {
+      await api.del('/me/avatar');
+      await queryClient.invalidateQueries({ queryKey: queryKeys.me });
+      showToast(L('Đã xóa ảnh đại diện.', 'Avatar removed.'), 'success');
+    } catch (err) {
+      setAvatarError(describeError(err, t));
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
 
   // Nếu dữ liệu /me tải lại với người dùng khác (hiếm), đồng bộ lại ô nhập.
   const lastUserIdRef = useRef(user.id);
@@ -100,7 +150,10 @@ function ProfileSection({ me }: { me: MeResponse }) {
     setSaving(true);
     try {
       const res = await api.patch<{ user: MeResponse['user'] }>('/me', { displayName: trimmed });
-      queryClient.setQueryData<MeResponse>(queryKeys.me, (old) => (old ? { ...old, user: res.user } : old));
+      queryClient.setQueryData<MeResponse>(queryKeys.me, (old) =>
+        old ? { ...old, user: { ...res.user, avatarUrl: old.user.avatarUrl ?? res.user.avatarUrl ?? null } } : old,
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me });
       setDisplayName(res.user.displayName);
       showToast(t('settings.profile.saved'));
     } catch (err) {
@@ -115,6 +168,31 @@ function ProfileSection({ me }: { me: MeResponse }) {
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-4">
       {formError ? <Alert variant="error">{formError}</Alert> : null}
+      <div className="flex flex-wrap items-center gap-3">
+        {user.avatarUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={user.avatarUrl} alt={L('Ảnh đại diện', 'Avatar')} className="h-16 w-16 rounded-full border border-line object-cover" />
+        ) : (
+          <span aria-hidden="true" className="flex h-16 w-16 items-center justify-center rounded-full bg-accent text-xl font-bold uppercase text-accent-fg">
+            {user.displayName.slice(0, 1).toUpperCase() || '?'}
+          </span>
+        )}
+        <div className="space-y-1">
+          <div className="flex flex-wrap gap-2">
+            <label className={buttonClasses('secondary', 'sm', `cursor-pointer ${avatarBusy ? 'pointer-events-none opacity-60' : ''}`)}>
+              {avatarBusy ? L('Đang tải ảnh…', 'Uploading…') : L('Đổi ảnh đại diện', 'Change avatar')}
+              <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="sr-only" onChange={(e) => void onAvatarSelected(e)} disabled={avatarBusy} />
+            </label>
+            {user.avatarUrl ? (
+              <Button type="button" variant="ghost" size="sm" onClick={() => void removeAvatar()} disabled={avatarBusy}>
+                {L('Xóa ảnh', 'Remove')}
+              </Button>
+            ) : null}
+          </div>
+          <p className="text-xs text-muted">{L('PNG/JPEG/WebP/GIF, tối đa 5 MB (tính vào hạn mức lưu trữ).', 'PNG/JPEG/WebP/GIF, up to 5 MB (counts toward storage quota).')}</p>
+          {avatarError ? <p className="text-xs font-medium text-red-600 dark:text-red-400">{avatarError}</p> : null}
+        </div>
+      </div>
       <Field id="profile-display-name" label={t('settings.profile.displayName')} error={nameError}>
         <Input
           id="profile-display-name"

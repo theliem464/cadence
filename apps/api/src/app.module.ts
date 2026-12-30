@@ -68,6 +68,14 @@ import { PushSubscriptionsController, WebhooksController } from './modules/notif
 import { WebhooksService } from './modules/webhooks/webhooks.service';
 import { AdminJobsController } from './modules/admin/admin-jobs.controller';
 import { AdminJobsService } from './modules/admin/admin-jobs.service';
+import { StorageService } from './infra/storage.service';
+import { StorageLocalController } from './infra/storage-local.controller';
+import { AttachmentsController, AvatarController } from './modules/attachments/attachments.controller';
+import { AttachmentsService } from './modules/attachments/attachments.service';
+import { LinkPreviewController } from './modules/link-preview/link-preview.controller';
+import { LinkPreviewService } from './modules/link-preview/link-preview.service';
+import { CollabController } from './modules/collab/collab.controller';
+import { CollabService } from './modules/collab/collab.service';
 
 @Module({
   imports: [
@@ -107,6 +115,11 @@ import { AdminJobsService } from './modules/admin/admin-jobs.service';
     PushSubscriptionsController,
     WebhooksController,
     AdminJobsController,
+    StorageLocalController,
+    AttachmentsController,
+    AvatarController,
+    LinkPreviewController,
+    CollabController,
   ],
   providers: [
     PrismaService,
@@ -141,6 +154,10 @@ import { AdminJobsService } from './modules/admin/admin-jobs.service';
     PushService,
     WebhooksService,
     AdminJobsService,
+    StorageService,
+    AttachmentsService,
+    LinkPreviewService,
+    CollabService,
     { provide: APP_GUARD, useClass: OriginCsrfGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: GlobalRoleGuard },

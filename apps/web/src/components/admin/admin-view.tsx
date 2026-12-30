@@ -9,21 +9,23 @@ import { useI18n } from '@/lib/i18n';
 import { Alert, Button, PageSpinner, buttonClasses, cn } from '@/components/ui';
 import { ArrowLeftIcon, LockIcon, ShieldIcon } from '@/components/icons';
 import { AdminAudit } from './admin-audit';
+import { AdminJobs } from './admin-jobs';
 import { AdminOverview } from './admin-overview';
 import { AdminSettings } from './admin-settings';
 import { AdminUsers } from './admin-users';
 
-type AdminTab = 'overview' | 'users' | 'audit' | 'settings';
+type AdminTab = 'overview' | 'users' | 'audit' | 'jobs' | 'settings';
 
-const TABS: Array<{ key: AdminTab; labelKey: TranslationKey }> = [
+const TABS: Array<{ key: AdminTab; labelKey?: TranslationKey; label?: { vi: string; en: string } }> = [
   { key: 'overview', labelKey: 'admin.tab.overview' },
   { key: 'users', labelKey: 'admin.tab.users' },
   { key: 'audit', labelKey: 'admin.tab.audit' },
+  { key: 'jobs', label: { vi: 'Hàng đợi job', en: 'Job queues' } },
   { key: 'settings', labelKey: 'admin.tab.settings' },
 ];
 
 export function AdminView() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const meQuery = useMe();
   const [tab, setTab] = useState<AdminTab>('overview');
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -120,7 +122,7 @@ export function AdminView() {
                   : 'border-transparent text-muted hover:border-line hover:text-ink',
               )}
             >
-              {t(item.labelKey)}
+              {item.labelKey ? t(item.labelKey) : locale === 'en' ? item.label?.en : item.label?.vi}
             </button>
           );
         })}
@@ -130,6 +132,7 @@ export function AdminView() {
         {tab === 'overview' ? <AdminOverview /> : null}
         {tab === 'users' ? <AdminUsers me={me} /> : null}
         {tab === 'audit' ? <AdminAudit /> : null}
+        {tab === 'jobs' ? <AdminJobs /> : null}
         {tab === 'settings' ? <AdminSettings /> : null}
       </div>
     </div>

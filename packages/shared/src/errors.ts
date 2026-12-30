@@ -91,6 +91,8 @@ export const ERROR_MESSAGES = {
   EXPORT_IN_PROGRESS: { vi: 'Bạn đang có một yêu cầu xuất dữ liệu chưa hoàn tất.', en: 'You already have an export in progress.' },
   JOB_NOT_FOUND: { vi: 'Không tìm thấy job.', en: 'Job not found.' },
   JOB_NOT_FAILED: { vi: 'Chỉ có thể thử lại job đang ở trạng thái lỗi.', en: 'Only failed jobs can be retried.' },
+  FILE_NOT_UPLOADED: { vi: 'Tệp chưa được tải lên hoặc tải lên chưa hoàn tất.', en: 'The file has not been uploaded yet.' },
+  STORAGE_URL_INVALID: { vi: 'Liên kết tải tệp không hợp lệ hoặc đã hết hạn.', en: 'The file URL is invalid or has expired.' },
   INTERNAL_ERROR: { vi: 'Đã có lỗi xảy ra phía máy chủ.', en: 'An internal server error occurred.' },
   SERVICE_UNAVAILABLE: { vi: 'Dịch vụ tạm thời không khả dụng.', en: 'The service is temporarily unavailable.' },
 } as const;

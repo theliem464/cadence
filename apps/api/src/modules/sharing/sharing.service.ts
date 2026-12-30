@@ -14,6 +14,7 @@ import { PermissionService } from '../rbac/permission.service';
 import { AuditService } from '../../infra/audit.service';
 import { MailService, maskEmail } from '../../infra/mail.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { CollabService } from '../collab/collab.service';
 import { SettingsService } from '../../infra/settings.service';
 import { ApiError } from '../../common/api-error';
 import { decodeCursor, encodeCursor } from '../../common/pagination';
@@ -103,6 +104,7 @@ export class SharingService {
     private readonly mail: MailService,
     private readonly notifications: NotificationsService,
     private readonly settings: SettingsService,
+    private readonly collab: CollabService,
   ) {}
 
   // ------------------------------------------------------------------ helpers
@@ -236,6 +238,7 @@ export class SharingService {
           actorId: actor.id, actorRole: actor.role, action: 'resource.member_add', resourceType: internalTypeOf(type),
           resourceId: id, targetUserId: target.id, changes: { userId: target.id, email, role: input.role }, ...meta,
         });
+        await this.collab.publishRecheck();
         return {
           member: {
             id: row.id, userId: target.id, displayName: target.display_name, email: target.email,
@@ -315,6 +318,7 @@ export class SharingService {
       actorId: actor.id, actorRole: actor.role, action: 'resource.member_update', resourceType: internalTypeOf(type),
       resourceId: id, targetUserId: member.user_id, changes: { before: { role: member.role }, after: { role: input.role } }, ...meta,
     });
+    await this.collab.publishRecheck();
     return { ok: true, memberId, role: input.role };
   }
 
@@ -341,6 +345,7 @@ export class SharingService {
         resourceId: id, targetUserId: member.user_id, changes: { userId: member.user_id, previousRole: member.role }, ...meta,
       });
     }
+    await this.collab.publishRecheck();
     return { ok: true };
   }
 
@@ -570,6 +575,7 @@ export class SharingService {
       resourceId: id, targetUserId: target.id,
       changes: { fromOwnerId: oldOwnerId, toOwnerId: target.id, oldOwnerAction: input.oldOwnerAction }, ...meta,
     });
+    await this.collab.publishRecheck();
     return {
       ok: true as const,
       resourceType: internalTypeOf(type),
@@ -732,13 +738,15 @@ export class SharingService {
       actorId: user.id, actorRole: actor.role, action: 'invite.accept', resourceType: 'invite', resourceId: invite.id,
       targetUserId: user.id, changes: { inviteId: invite.id, resourceType: internalTypeOf(typeKey), resourceId, role: invite.role }, ...meta,
     });
+    await this.collab.publishRecheck();
     return { ok: true as const, resourceType: internalTypeOf(typeKey), resourceId, role: invite.role };
   }
 
   // ------------------------------------------------------------------ share links (owner management)
-  private assertShareableType(type: ResourcePathType): void {
-    if (type === 'calendars') {
-      throw ApiError.unprocessable('INVALID_STATE', null, 'Link công khai cho lịch chưa được hỗ trợ ở Phase 2.');
+  private assertShareableType(type: ResourcePathType, permission?: 'VIEW' | 'COMMENT' | 'EDIT'): void {
+    // Calendar công khai chỉ hỗ trợ quyền xem (VIEW); bình luận/sửa qua link công khai chỉ dành cho note/folder.
+    if (type === 'calendars' && permission !== undefined && permission !== 'VIEW') {
+      throw ApiError.unprocessable('INVALID_STATE', null, 'Link công khai cho lịch chỉ hỗ trợ quyền xem (VIEW).');
     }
   }
 
@@ -754,7 +762,7 @@ export class SharingService {
 
   async createShareLink(actor: Actor, type: ResourcePathType, id: string, input: CreateShareLinkInput, meta: ActorMeta) {
     await this.requireAccess(actor, type, id, 'manage_share_links');
-    this.assertShareableType(type);
+    this.assertShareableType(type, input.permission);
     const resource = await this.loadResource(type, id);
     if (!resource) throw ApiError.notFound();
     if (resource.deleted_at) throw ApiError.conflict('INVALID_STATE');
@@ -762,9 +770,16 @@ export class SharingService {
     if (!enabled) throw ApiError.forbidden('PUBLIC_LINKS_DISABLED');
     const col = arcColumnOf(type);
     const colRaw = Prisma.raw(col);
-    const active = await this.prisma.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM share_links WHERE ${colRaw} = ${id}::uuid AND is_revoked = false LIMIT 1`;
-    if (active.length > 0) throw ApiError.conflict('SHARE_LINK_EXISTS');
+    const active = await this.prisma.$queryRaw<Array<{ id: string; expires_at: Date | null }>>`
+      SELECT id, expires_at FROM share_links WHERE ${colRaw} = ${id}::uuid AND is_revoked = false`;
+    const nowMs = Date.now();
+    // Còn link chưa thu hồi và chưa hết hạn → không cho tạo link mới; link đã hết hạn được tự động thu hồi để thay thế.
+    if (active.some((l) => !l.expires_at || l.expires_at.getTime() > nowMs)) throw ApiError.conflict('SHARE_LINK_EXISTS');
+    if (active.length > 0) {
+      await this.prisma.$executeRaw`
+        UPDATE share_links SET is_revoked = true, revoked_at = now(), updated_at = now()
+        WHERE ${colRaw} = ${id}::uuid AND is_revoked = false AND expires_at IS NOT NULL AND expires_at <= now()`;
+    }
 
     const token = randomToken(32);
     const enc = encryptGcm(token, cfg.encryptionKey);
@@ -775,7 +790,7 @@ export class SharingService {
       const rows = await this.prisma.$queryRaw<Parameters<typeof shareLinkDto>[0][]>`
         INSERT INTO share_links (${colRaw}, token_hash, token_ciphertext, token_iv, token_tag, permission, password_hash, allow_attachment_download, expires_at, created_by)
         VALUES (${id}::uuid, ${sha256hex(token)}, ${enc.ciphertext}, ${enc.iv}, ${enc.tag}, ${input.permission}::share_permission, ${passwordHash},
-                ${input.allowAttachmentDownload ?? false}, ${expiresAt}, ${actor.id}::uuid)
+                ${type === 'calendars' ? false : (input.allowAttachmentDownload ?? false)}, ${expiresAt}, ${actor.id}::uuid)
         RETURNING id, permission::text AS permission, password_hash, allow_attachment_download, expires_at, is_revoked, revoked_at,
                   access_count, last_accessed_at, created_by, created_at, updated_at`;
       row = rows[0];
@@ -816,12 +831,13 @@ export class SharingService {
       throw ApiError.badRequest('VALIDATION_ERROR', { issues: [{ path: 'expiresAt', message: 'expiresAt must be in the future' }] });
     }
     const newPermission = input.permission ?? link.permission;
+    this.assertShareableType(typeKey, newPermission as 'VIEW' | 'COMMENT' | 'EDIT');
     let newPasswordHash = link.password_hash;
     if (input.password !== undefined) {
       newPasswordHash = input.password === null ? null : await hashPassword(input.password);
     }
     const newExpires = input.expiresAt !== undefined ? (input.expiresAt === null ? null : new Date(input.expiresAt)) : link.expires_at;
-    const newAllow = input.allowAttachmentDownload !== undefined ? input.allowAttachmentDownload : link.allow_attachment_download;
+    const newAllow = typeKey === 'calendars' ? false : input.allowAttachmentDownload !== undefined ? input.allowAttachmentDownload : link.allow_attachment_download;
     const rows = await this.prisma.$queryRaw<Parameters<typeof shareLinkDto>[0][]>`
       UPDATE share_links SET permission = ${newPermission}::share_permission, password_hash = ${newPasswordHash},
         expires_at = ${newExpires}, allow_attachment_download = ${newAllow}, updated_at = now()

@@ -17,6 +17,8 @@ import { ApiError } from '../../common/api-error';
 import { decodeCursor, encodeCursor } from '../../common/pagination';
 import type { Actor, ActorMeta, ImpactUser, MoveImpact } from '../../common/actor';
 import { tiptapToHtml, tiptapToMarkdown } from './tiptap-export';
+import { StorageService } from '../../infra/storage.service';
+import { CollabService } from '../collab/collab.service';
 import { PermissionService, type AccessInfo } from '../rbac/permission.service';
 
 interface NoteRow {
@@ -78,6 +80,8 @@ export class NotesService {
     private readonly perms: PermissionService,
     private readonly settings: SettingsService,
     private readonly audit: AuditService,
+    private readonly storage: StorageService,
+    private readonly collab: CollabService,
   ) {}
 
   private async tagsForNotes(noteIds: string[]): Promise<Map<string, TagDto[]>> {
@@ -385,6 +389,7 @@ export class NotesService {
       changes: { purgeAt: purgeAt.toISOString(), retentionDays },
       ...meta,
     });
+    await this.collab.publishRecheck();
     return { ok: true, purgeAt: purgeAt.toISOString() };
   }
 
@@ -419,7 +424,20 @@ export class NotesService {
     if (access.role !== 'OWNER') throw ApiError.forbidden();
     const note = await this.prisma.note.findUniqueOrThrow({ where: { id } });
     if (!note.deleted_at) throw ApiError.conflict('INVALID_STATE');
-    await this.prisma.note.delete({ where: { id } });
+    const atts = await this.prisma.$queryRaw<Array<{ file_key: string; size_bytes: bigint; uploaded_by: string; status: string }>>`
+      SELECT file_key, size_bytes, uploaded_by, status::text AS status FROM attachments WHERE note_id = ${id}::uuid`;
+    await this.prisma.$transaction(async (tx) => {
+      const perUser = new Map<string, bigint>();
+      for (const a of atts) {
+        if (a.status === 'READY' && a.size_bytes > 0n) perUser.set(a.uploaded_by, (perUser.get(a.uploaded_by) ?? 0n) + a.size_bytes);
+      }
+      for (const [uid, total] of perUser) {
+        await tx.$executeRaw`
+          UPDATE users SET storage_used_bytes = GREATEST(0, storage_used_bytes - ${total}), updated_at = now() WHERE id = ${uid}::uuid`;
+      }
+      await tx.note.delete({ where: { id } });
+    });
+    for (const a of atts) await this.storage.deleteObject(a.file_key);
     await this.audit.log({
       actorId: actor.id,
       actorRole: actor.role,
@@ -428,6 +446,7 @@ export class NotesService {
       resourceId: id,
       ...meta,
     });
+    await this.collab.publishRecheck();
     return { ok: true };
   }
 

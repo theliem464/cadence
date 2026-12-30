@@ -7,6 +7,7 @@ import { PrismaService } from '../../infra/prisma.service';
 import { RedisService } from '../../infra/redis.service';
 import { AuditService } from '../../infra/audit.service';
 import { PermissionService } from '../rbac/permission.service';
+import { COLLAB_RECHECK_CHANNEL, COLLAB_RECHECK_MESSAGE } from '../collab/collab.service';
 
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_MINUTES = 15;
@@ -80,6 +81,7 @@ export class NoteLockService {
       actorId: actor.id, actorRole: actor.role, action: 'note.lock', resourceType: 'note', resourceId: noteId,
       changes: { method: input.pin !== undefined ? 'pin' : 'password' }, ...meta,
     });
+    await this.redis.client.publish(COLLAB_RECHECK_CHANNEL, COLLAB_RECHECK_MESSAGE).catch(() => undefined);
     return { ok: true as const, isLocked: true };
   }
 
@@ -128,6 +130,7 @@ export class NoteLockService {
       WHERE id = ${noteId}::uuid`;
     await this.clearUnlockKeys(noteId);
     await this.audit.log({ actorId: actor.id, actorRole: actor.role, action: 'note.lock_remove', resourceType: 'note', resourceId: noteId, ...meta });
+    await this.redis.client.publish(COLLAB_RECHECK_CHANNEL, COLLAB_RECHECK_MESSAGE).catch(() => undefined);
     return { ok: true as const, isLocked: false };
   }
 }

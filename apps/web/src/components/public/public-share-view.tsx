@@ -14,7 +14,7 @@ import { CommentBody } from '@/components/comments-panel';
 import { Alert, Badge, Button, Field, Input, Spinner, Textarea } from '@/components/ui';
 
 interface ShareMeta {
-  resourceType: 'note' | 'folder';
+  resourceType: 'note' | 'folder' | 'calendar';
   resourceId: string;
   title: string | null;
   locked: boolean;
@@ -22,6 +22,23 @@ interface ShareMeta {
   hasPassword: boolean;
   expiresAt: string | null;
   allowAttachmentDownload: boolean;
+  color?: string;
+  timezone?: string;
+}
+
+interface GuestCalendarEvent {
+  busy?: true;
+  id?: string;
+  isAllDay: boolean;
+  startAt?: string | null;
+  endAt?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
+  title?: string;
+  description?: string | null;
+  locationText?: string | null;
+  color?: string | null;
+  occurrenceKey?: string | null;
 }
 interface GuestNote {
   id: string;
@@ -234,6 +251,146 @@ function GuestComments({ token, noteId, canComment }: { token: string; noteId: s
   );
 }
 
+// ------------------------------------------------------------------ Guest calendar (read-only)
+function eventDayKey(ev: GuestCalendarEvent, timeZone: string | undefined): string {
+  if (ev.isAllDay && ev.startDate) return ev.startDate.slice(0, 10);
+  const raw = ev.startAt ?? (ev.isAllDay ? ev.startDate : null);
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: timeZone || undefined, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+
+function eventTimeLabel(ev: GuestCalendarEvent, timeZone: string | undefined): string {
+  if (ev.isAllDay) return '';
+  const raw = ev.startAt;
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('vi-VN', { timeZone: timeZone || undefined, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
+  } catch {
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+}
+
+function monthBounds(offset: number): { from: string; to: string; label: string; year: number; month: number } {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth() + offset, 1, 0, 0, 0, 0);
+  const end = new Date(now.getFullYear(), now.getMonth() + offset + 1, 1, 0, 0, 0, 0);
+  const label = start.toLocaleDateString('vi-VN', { month: 'long', year: 'numeric' });
+  return { from: start.toISOString(), to: end.toISOString(), label, year: start.getFullYear(), month: start.getMonth() };
+}
+
+function GuestCalendar({ token, meta }: { token: string; meta: ShareMeta }) {
+  const L = useL();
+  const [offset, setOffset] = useState(0);
+  const [events, setEvents] = useState<GuestCalendarEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const bounds = monthBounds(offset);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    publicApi<{ events: GuestCalendarEvent[] }>(
+      `/public/s/${encodeURIComponent(token)}/calendar?from=${encodeURIComponent(bounds.from)}&to=${encodeURIComponent(bounds.to)}`,
+    )
+      .then((res) => {
+        if (!cancelled) setEvents(res.events ?? []);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(describeError(err, (k) => k));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, offset]);
+
+  const groups = new Map<string, GuestCalendarEvent[]>();
+  for (const ev of events) {
+    const key = eventDayKey(ev, meta.timezone);
+    if (!key) continue;
+    const list = groups.get(key) ?? [];
+    list.push(ev);
+    groups.set(key, list);
+  }
+  const days = [...groups.keys()].sort();
+
+  return (
+    <section className="rounded-xl border border-line bg-panel p-4 sm:p-5" aria-label={L('Lịch sự kiện', 'Calendar events')}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold capitalize text-ink">{bounds.label}</h2>
+        <div className="flex gap-1.5">
+          <Button variant="secondary" size="sm" onClick={() => setOffset((v) => v - 1)} aria-label={L('Tháng trước', 'Previous month')}>
+            ‹
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setOffset(0)}>
+            {L('Tháng này', 'This month')}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setOffset((v) => v + 1)} aria-label={L('Tháng sau', 'Next month')}>
+            ›
+          </Button>
+        </div>
+      </div>
+      {error ? <Alert variant="error" className="mb-2">{error}</Alert> : null}
+      {loading ? (
+        <div className="flex justify-center py-8"><Spinner label={L('Đang tải sự kiện…', 'Loading events…')} /></div>
+      ) : days.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-sm text-muted">
+          {L('Không có sự kiện nào trong tháng này.', 'No events this month.')}
+        </p>
+      ) : (
+        <ul className="space-y-4">
+          {days.map((day) => {
+            const [y, m, d] = day.split('-');
+            return (
+              <li key={day}>
+                <h3 className="mb-1.5 text-sm font-semibold text-accent">
+                  {d}/{m}/{y}
+                </h3>
+                <ul className="space-y-1.5">
+                  {(groups.get(day) ?? []).map((ev, idx) => (
+                    <li
+                      key={`${ev.id ?? 'busy'}-${ev.occurrenceKey ?? ev.startAt ?? idx}`}
+                      className="flex gap-3 rounded-lg border border-line bg-panel-2/50 px-3 py-2"
+                      style={!ev.busy && (meta.color || ev.color) ? { borderLeft: `4px solid ${ev.color ?? meta.color}` } : undefined}
+                    >
+                      <span className="w-14 shrink-0 pt-0.5 text-xs font-medium text-muted">
+                        {ev.isAllDay ? L('Cả ngày', 'All day') : eventTimeLabel(ev, meta.timezone)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        {ev.busy ? (
+                          <p className="text-sm font-medium italic text-muted">{L('Bận', 'Busy')}</p>
+                        ) : (
+                          <>
+                            <p className="break-words text-sm font-semibold text-ink">{ev.title || L('(Không tiêu đề)', '(Untitled)')}</p>
+                            {ev.locationText ? <p className="text-xs text-muted">{ev.locationText}</p> : null}
+                            {ev.description ? <p className="mt-0.5 whitespace-pre-line break-words text-xs text-muted">{ev.description}</p> : null}
+                          </>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 // ------------------------------------------------------------------ Main view
 export function PublicShareView({ token }: { token: string }) {
   const L = useL();
@@ -244,6 +401,7 @@ export function PublicShareView({ token }: { token: string }) {
   const [pwdError, setPwdError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [folderName, setFolderName] = useState<string | null>(null);
+  const [calendarName, setCalendarName] = useState<string | null>(null);
   const [items, setItems] = useState<FolderItem[]>([]);
   const [active, setActive] = useState<GuestNote | null>(null);
   const [noteLoading, setNoteLoading] = useState(false);
@@ -259,6 +417,10 @@ export function PublicShareView({ token }: { token: string }) {
         if (m.resourceType === 'note') {
           const res = await publicApi<{ note: GuestNote }>(`/public/s/${encodeURIComponent(token)}/content`);
           setActive(res.note);
+        } else if (m.resourceType === 'calendar') {
+          const res = await publicApi<{ calendar: { name: string } }>(`/public/s/${encodeURIComponent(token)}/content`);
+          setCalendarName(res.calendar.name);
+          setActive(null);
         } else {
           const res = await publicApi<{ folder: { name: string }; items: FolderItem[] }>(`/public/s/${encodeURIComponent(token)}/content`);
           setFolderName(res.folder.name);
@@ -398,8 +560,17 @@ export function PublicShareView({ token }: { token: string }) {
           <Badge variant="accent">{L('Cadence', 'Cadence')}</Badge>
           <Badge variant="info">{L(PERM_TEXT[meta.permission].vi, PERM_TEXT[meta.permission].en)}</Badge>
           {meta.resourceType === 'folder' ? <Badge variant="neutral">{L('Thư mục được chia sẻ', 'Shared folder')}</Badge> : null}
+          {meta.resourceType === 'calendar' ? <Badge variant="neutral">{L('Lịch được chia sẻ · chỉ xem', 'Shared calendar · view only')}</Badge> : null}
         </div>
-        <h1 className="mt-2 break-words text-2xl font-bold text-ink">{meta.resourceType === 'folder' ? folderName ?? meta.title : meta.locked ? L('Ghi chú đã bị khoá', 'Locked note') : active?.title || meta.title || L('(Không tiêu đề)', '(Untitled)')}</h1>
+        <h1 className="mt-2 break-words text-2xl font-bold text-ink">
+          {meta.resourceType === 'calendar'
+            ? calendarName ?? meta.title ?? L('Lịch', 'Calendar')
+            : meta.resourceType === 'folder'
+              ? folderName ?? meta.title
+              : meta.locked
+                ? L('Ghi chú đã bị khoá', 'Locked note')
+                : active?.title || meta.title || L('(Không tiêu đề)', '(Untitled)')}
+        </h1>
         {meta.expiresAt ? <p className="mt-1 text-xs text-muted">{L('Liên kết hết hạn lúc', 'Link expires')} {formatDateTime(meta.expiresAt)}</p> : null}
       </header>
 
@@ -408,6 +579,8 @@ export function PublicShareView({ token }: { token: string }) {
       {meta.locked ? (
         <Alert variant="warning">{L('Ghi chú này đang bị khoá bởi chủ sở hữu nên không thể xem nội dung qua liên kết công khai.', 'This note is locked by its owner, so its content is not available through the public link.')}</Alert>
       ) : null}
+
+      {meta.resourceType === 'calendar' ? <GuestCalendar token={token} meta={meta} /> : null}
 
       {meta.resourceType === 'folder' && !active && !meta.locked ? (
         <section className="rounded-xl border border-line bg-panel p-4">

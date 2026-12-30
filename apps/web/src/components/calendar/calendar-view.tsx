@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import timeGridPlugin from '@fullcalendar/timegrid';
@@ -13,8 +13,10 @@ import enGbLocale from '@fullcalendar/core/locales/en-gb';
 import type {
   DatesSetArg,
   DateSelectArg,
+  EventApi,
   EventClickArg,
   EventContentArg,
+  EventDropArg,
   EventInput,
 } from '@fullcalendar/core';
 import type { DateClickArg } from '@fullcalendar/interaction';
@@ -33,6 +35,7 @@ import { queryKeys } from '@/lib/query';
 import type { ApiEvent, Calendar, FullEvent } from '@/lib/types';
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from '@/components/icons';
 import { Alert, Button, IconButton, Spinner, cn } from '@/components/ui';
+import { useToast } from '@/components/toast';
 import { CalendarPanel } from './calendar-panel';
 import { EventModal, defaultSeed, type EventDraftSeed } from './event-modal';
 
@@ -52,6 +55,8 @@ const DATE_SELECT_DEDUPE_MS = 350;
 
 export function CalendarView() {
   const { t, locale } = useI18n();
+  const queryClient = useQueryClient();
+  const { showToast } = useToast();
   const meQuery = useMe();
   const prefs = preferencesOf(meQuery.data);
 
@@ -102,6 +107,7 @@ export function CalendarView() {
         const color = item.color ?? calendar?.color ?? '#4f46e5';
         const start = item.isAllDay ? (item.startDate ?? undefined) : (item.startAt ?? undefined);
         const end = item.isAllDay ? (item.endDate ?? undefined) : (item.endAt ?? undefined);
+        const canEditThis = calendar?.role === 'OWNER' || calendar?.role === 'EDITOR';
         out.push({
           id: `event-${item.id}`,
           // Ở chế độ danh sách FullCalendar tự vẽ tiêu đề, nên ghép hậu tố "Lặp (sắp có)" vào title;
@@ -113,7 +119,9 @@ export function CalendarView() {
           backgroundColor: color,
           borderColor: color,
           textColor: pickTextColor(color),
-          editable: false,
+          editable: canEditThis,
+          startEditable: canEditThis,
+          durationEditable: canEditThis,
           extendedProps: { kind: 'full', event: item, color },
         });
       } else {
@@ -193,6 +201,63 @@ export function CalendarView() {
     }
     const event = info.event.extendedProps.event as FullEvent | undefined;
     if (event) setModal({ mode: 'edit', event });
+  }
+
+  /** Kéo-thả / đổi độ dài sự kiện trên lưới → PATCH thời gian (sự kiện lặp chỉ sửa lần này: scope=single). */
+  async function handleEventTimeChange(info: EventDropArg | { event: EventApi; revert: () => void }) {
+    const ev = info.event.extendedProps.event as FullEvent | undefined;
+    const start = info.event.start;
+    if (!ev || !start) {
+      info.revert();
+      return;
+    }
+    const allDay = info.event.allDay;
+    if (allDay !== ev.isAllDay) {
+      info.revert();
+      showToast(
+        locale === 'en'
+          ? 'Dragging between all-day and timed rows is not supported yet. Edit the event to switch type.'
+          : 'Chưa hỗ trợ kéo giữa hàng cả ngày và khung giờ. Hãy mở sự kiện để đổi loại.',
+        'info',
+      );
+      return;
+    }
+    let body: Record<string, unknown>;
+    if (allDay) {
+      const startDate = dateInputValue(start);
+      const endCal = info.event.end;
+      const endDate = endCal ? dateInputValue(endCal) : addDaysToDate(startDate, 1);
+      if (endDate <= startDate) {
+        info.revert();
+        return;
+      }
+      body = { startDate, endDate };
+    } else {
+      const endCal = info.event.end ?? new Date(start.getTime() + 60 * 60 * 1000);
+      if (endCal.getTime() <= start.getTime()) {
+        info.revert();
+        return;
+      }
+      body = { startAt: start.toISOString(), endAt: endCal.toISOString() };
+    }
+    const query = ev.isRecurring && ev.occurrenceKey ? `?scope=single&occurrence=${encodeURIComponent(ev.occurrenceKey)}` : '';
+    try {
+      await api.patch(`/events/${ev.id}${query}`, body);
+      showToast(
+        ev.isRecurring
+          ? locale === 'en'
+            ? 'This occurrence was moved (only this occurrence changed).'
+            : 'Đã dời lần lặp này (chỉ lần này thay đổi).'
+          : locale === 'en'
+            ? 'Event time updated.'
+            : 'Đã cập nhật thời gian sự kiện.',
+        'success',
+      );
+      await queryClient.invalidateQueries({ queryKey: queryKeys.events });
+    } catch (err) {
+      info.revert();
+      showToast(describeError(err, t), 'error');
+    }
   }
 
   function renderEventContent(arg: EventContentArg) {
@@ -353,7 +418,11 @@ export function CalendarView() {
                 multiMonthMaxColumns={3}
                 selectable
                 selectMirror
-                editable={false}
+                editable
+                eventStartEditable
+                eventDurationEditable
+                eventDrop={(info) => void handleEventTimeChange(info)}
+                eventResize={(info) => void handleEventTimeChange(info)}
                 events={fcEvents}
                 eventClick={handleEventClick}
                 select={handleSelect}

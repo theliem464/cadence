@@ -6,6 +6,7 @@ import { AuditService } from '../../infra/audit.service';
 import { ApiError } from '../../common/api-error';
 import { decodeCursor, pageFromRows } from '../../common/pagination';
 import { SessionService, type ClientMeta } from '../auth/session.service';
+import { AttachmentsService } from '../attachments/attachments.service';
 import { toPublicUser } from './user.mapper';
 
 export interface PreferencesDto {
@@ -65,6 +66,7 @@ export class MeService {
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
     private readonly audit: AuditService,
+    private readonly attachments: AttachmentsService,
   ) {}
 
   async getMe(userId: string) {
@@ -78,8 +80,9 @@ export class MeService {
     >`
       SELECT provider::text AS provider, email::text AS email, linked_at
       FROM auth_identities WHERE user_id = ${userId}::uuid ORDER BY linked_at ASC`;
+    const avatarUrl = await this.attachments.avatarUrl(user.avatar_key);
     return {
-      user: toPublicUser(user),
+      user: { ...toPublicUser(user), avatarUrl },
       preferences: prefs ? toPreferences(prefs) : null,
       auth: {
         hasPassword: user.password_hash !== null,

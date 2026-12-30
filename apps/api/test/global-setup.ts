@@ -15,4 +15,11 @@ export default async function globalSetup(): Promise<void> {
   const redis = new Redis(process.env.TEST_REDIS_URL ?? 'redis://localhost:6379/1');
   await redis.flushdb();
   await redis.quit();
+
+  // Dọn thư mục lưu trữ local của test (driver local mô phỏng S3 presigned URL)
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const storageDir = path.resolve(__dirname, '../../../.tools/storage-test');
+  fs.rmSync(storageDir, { recursive: true, force: true });
+  fs.mkdirSync(storageDir, { recursive: true });
 }

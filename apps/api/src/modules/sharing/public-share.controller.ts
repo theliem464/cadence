@@ -17,17 +17,20 @@ import type { Request, Response } from 'express';
 import {
   guestCommentSchema,
   guestUpdateCommentSchema,
+  publicAttachmentParamsSchema,
+  publicCalendarQuerySchema,
   publicCommentParamsSchema,
   publicEditNoteSchema,
   publicNoteParamsSchema,
   shareTokenParamsSchema,
   unlockShareLinkSchema,
   type GuestCommentInput,
+  type PublicCalendarQuery,
   type PublicEditNoteInput,
 } from '@cadence/shared';
 import { Public, RequestContext, type RequestMeta } from '../../common/decorators';
 import { toActorMeta } from '../../common/actor';
-import { ZodBody, ZodParam } from '../../common/zod.pipe';
+import { ZodBody, ZodParam, ZodQuery } from '../../common/zod.pipe';
 import { PublicHeadersInterceptor } from './public-headers.interceptor';
 import { PublicShareService } from './public-share.service';
 
@@ -86,6 +89,25 @@ export class PublicShareController {
   @Get(':token/items')
   items(@TokenParams() params: { token: string }, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     return this.publicShare.items(params.token, req, res);
+  }
+
+  @Get(':token/calendar')
+  calendar(
+    @TokenParams() params: { token: string },
+    @Query(new ZodQuery(publicCalendarQuerySchema)) query: PublicCalendarQuery,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.publicShare.calendar(params.token, query, req, res);
+  }
+
+  @Get(':token/attachments/:attachmentId/download')
+  attachmentDownload(
+    @Param(new ZodParam(publicAttachmentParamsSchema)) params: { token: string; attachmentId: string },
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.publicShare.attachmentDownload(params.token, params.attachmentId, req, res);
   }
 
   @Get(':token/comments')

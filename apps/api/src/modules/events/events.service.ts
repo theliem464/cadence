@@ -393,13 +393,47 @@ export class EventsService {
 
     const accessible = await this.accessibleCalendars(actor);
     const selected = accessible.filter((c) => !requestedIds || requestedIds.includes(c.calendar.id));
-    if (selected.length === 0) return { items: [] };
+    return { items: await this.expandEvents(selected, query.from, query.to) };
+  }
+
+  /** Sự kiện của 1 calendar cho khách công khai (share link): áp privacy theo defaultVisibility + override, role VIEWER. */
+  async listPublicCalendar(calendarId: string, fromIso: string, toIso: string): Promise<SerializedEvent[]> {
+    this.validateRange(fromIso, toIso);
+    const calendar = await this.prisma.calendar.findFirst({ where: { id: calendarId, deleted_at: null }, select: calendarSelect });
+    if (!calendar) return [];
+    return this.expandEvents(
+      [{ calendar: calendar as CalendarRow, access: calendarAccess(calendar.id, 'VIEWER', 'direct') }],
+      fromIso,
+      toIso,
+    );
+  }
+
+  private validateRange(fromIso: string, toIso: string): { from: Date; to: Date; fromDate: Date; toDate: Date } {
+    const fromMs = new Date(fromIso).getTime();
+    const toMs = new Date(toIso).getTime();
+    if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) throw ApiError.unprocessable('INVALID_RANGE');
+    if (daysBetween(fromIso, toIso) > LIMITS.EVENT_RANGE_MAX_DAYS) {
+      throw ApiError.unprocessable('INVALID_RANGE', { maxDays: LIMITS.EVENT_RANGE_MAX_DAYS });
+    }
+    return {
+      from: new Date(fromIso),
+      to: new Date(toIso),
+      fromDate: new Date(`${fromIso.slice(0, 10)}T00:00:00.000Z`),
+      toDate: new Date(`${toIso.slice(0, 10)}T00:00:00.000Z`),
+    };
+  }
+
+  private async expandEvents(
+    selected: Array<{ calendar: CalendarRow; access: AccessInfo }>,
+    fromIso: string,
+    toIso: string,
+  ): Promise<SerializedEvent[]> {
+    if (selected.length === 0) return [];
     const byCalendar = new Map(selected.map((c) => [c.calendar.id, c]));
     const calendarIds = [...byCalendar.keys()];
-    const from = new Date(query.from);
-    const to = new Date(query.to);
-    const fromDate = new Date(`${query.from.slice(0, 10)}T00:00:00.000Z`);
-    const toDate = new Date(`${query.to.slice(0, 10)}T00:00:00.000Z`);
+    const { from, to, fromDate, toDate } = this.validateRange(fromIso, toIso);
+    const fromMs = from.getTime();
+    const toMs = to.getTime();
 
     const [timed, allDay, masters] = await Promise.all([
       this.prisma.event.findMany({
@@ -511,7 +545,7 @@ export class EventsService {
     }
 
     items.sort((a, b) => a.sortKey - b.sortKey || a.allDayRank - b.allDayRank || a.order - b.order);
-    return { items: items.map((i) => i.item) };
+    return items.map((i) => i.item);
   }
 
   // ------------------------------------------------------------------ get (master/single hoặc occurrence)

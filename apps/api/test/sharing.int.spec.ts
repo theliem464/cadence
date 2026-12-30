@@ -560,9 +560,12 @@ describe('Share link công khai & khách (guest)', () => {
     const listed = await guest.get(`${API}/public/s/${link.token}/comments?noteId=${n1.id}`);
     expect(listed.body.items).toHaveLength(1);
 
-    // calendar: không tạo được share link công khai (422), nhưng members/transfer vẫn hoạt động
+    // calendar: từ Phase 3 bổ sung, share link công khai chỉ hỗ trợ quyền VIEW (EDIT/COMMENT → 422)
     const cal = (await owner.get(`${API}/calendars`)).body.items[0];
-    expectError(await owner.post(`${API}/resources/calendars/${cal.id}/share-links`, { permission: 'VIEW' }), 422, 'INVALID_STATE');
+    expectError(await owner.post(`${API}/resources/calendars/${cal.id}/share-links`, { permission: 'EDIT' }), 422, 'INVALID_STATE');
+    const calLink = await owner.post(`${API}/resources/calendars/${cal.id}/share-links`, { permission: 'VIEW' });
+    expect(calLink.status).toBe(201);
+    expect(calLink.body).toMatchObject({ permission: 'VIEW', allowAttachmentDownload: false });
   });
 
   it('rate limit nhập mật khẩu link (theo link + IP) → 429; admin tắt public link toàn hệ thống', async () => {

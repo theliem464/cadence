@@ -22,6 +22,11 @@ const ParamId = () => Param(new ZodParam(idParamSchema));
 export class PushSubscriptionsController {
   constructor(private readonly push: PushService) {}
 
+  @Get('vapid-public-key')
+  vapidKey() {
+    return this.push.getVapidPublicKey();
+  }
+
   @Get()
   list(@CurrentUser() user: Actor) {
     return this.push.list(user.id);

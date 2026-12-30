@@ -18,9 +18,12 @@ import {
   PlusIcon,
   RestoreIcon,
   TrashIcon,
+  UsersIcon,
 } from '@/components/icons';
 import { useToast } from '@/components/toast';
 import { Alert, Button, ConfirmDialog, Field, IconButton, Input, Modal, cn } from '@/components/ui';
+import { ShareModal } from '@/components/share-modal';
+import { useL } from '@/lib/p2';
 
 export interface FolderPanelProps {
   folders: Folder[];
@@ -40,6 +43,7 @@ type FolderDialogState =
   | { kind: 'rename'; folder: Folder }
   | { kind: 'delete'; folder: Folder }
   | { kind: 'deleteForever'; folder: Folder }
+  | { kind: 'share'; folder: Folder }
   | null;
 
 const COLOR_PRESETS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#8b5cf6', '#64748b'];
@@ -220,6 +224,7 @@ function FolderNode({
   onAction: (state: FolderDialogState) => void;
 }) {
   const { t } = useI18n();
+  const L = useL();
   const { folder, children } = node;
   const hasChildren = children.length > 0;
   const isCollapsed = collapsed.has(folder.id);
@@ -227,6 +232,7 @@ function FolderNode({
   const canAdd = canCreateChild(folder);
   const canRename = folder.role === 'OWNER' || folder.role === 'EDITOR';
   const canDelete = canDeleteFolder(folder);
+  const canShare = folder.role === 'OWNER';
 
   return (
     <li>
@@ -268,6 +274,11 @@ function FolderNode({
           {canAdd ? (
             <IconButton label={t('folders.newChild', { name: folder.name })} onClick={() => onAction({ kind: 'create', parent: folder })}>
               <FolderPlusIcon className="h-3.5 w-3.5" />
+            </IconButton>
+          ) : null}
+          {canShare ? (
+            <IconButton label={L('Chia sẻ thư mục', 'Share folder')} onClick={() => onAction({ kind: 'share', folder })}>
+              <UsersIcon className="h-3.5 w-3.5" />
             </IconButton>
           ) : null}
           {canRename ? (
@@ -570,6 +581,16 @@ export function FolderPanel({
           parent={null}
           folder={dialog.folder}
           onClose={() => setDialog(null)}
+        />
+      ) : null}
+      {dialog?.kind === 'share' ? (
+        <ShareModal
+          open
+          onClose={() => setDialog(null)}
+          type="folders"
+          resourceId={dialog.folder.id}
+          resourceName={dialog.folder.name}
+          onChanged={() => void invalidateFolders()}
         />
       ) : null}
 

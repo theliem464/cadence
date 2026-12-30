@@ -23,6 +23,8 @@ export interface PublicUser {
   emailVerified: boolean;
   displayName: string;
   avatarKey: string | null;
+  /** URL tải ảnh đại diện ngắn hạn (chỉ có trong GET /me) */
+  avatarUrl?: string | null;
   globalRole: GlobalRole;
   status: UserStatus;
   storageQuotaBytes: number;
