@@ -1,5 +1,7 @@
 # Cadence — Nền tảng Ghi chú & Đặt lịch (Auth + RBAC)
 
+**Web chính thức:** [cadence-vn.vercel.app](https://cadence-vn.vercel.app)
+
 Monorepo TypeScript: Next.js (web) · NestJS (API) · BullMQ worker · PostgreSQL 16 · Redis 7 · Prisma + SQL migration thô.
 Thiết kế chi tiết (ERD, schema, API, giả định): [`docs/00-thiet-ke.md`](docs/00-thiet-ke.md).
 Báo cáo Phase 1 (PASS/FAIL): [`docs/phase-1-bao-cao.md`](docs/phase-1-bao-cao.md). Vận hành: [`docs/runbook.md`](docs/runbook.md).
