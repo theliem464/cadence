@@ -52,6 +52,9 @@ importers:
       ioredis:
         specifier: ^5.11.1
         version: 5.11.1
+      luxon:
+        specifier: ^3.7.2
+        version: 3.7.2
       nodemailer:
         specifier: ^11.4.1
         version: 11.4.1
@@ -80,6 +83,9 @@ importers:
       '@types/express':
         specifier: ^5.0.6
         version: 5.0.6
+      '@types/luxon':
+        specifier: ^3.7.6
+        version: 3.7.6
       '@types/node':
         specifier: ^22.19.0
         version: 22.20.8

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LIMITS } from '../constants';
+import { emailSchema } from './auth.schema';
 import {
   dateOnlySchema,
   hexColorSchema,
@@ -46,6 +47,20 @@ function httpUrlSchema() {
     }, 'URL must use http or https');
 }
 
+export const eventAttendeeInputSchema = z
+  .object({
+    userId: uuidSchema.optional(),
+    email: emailSchema.optional(),
+    displayName: z.string().trim().max(160).optional(),
+  })
+  .strict()
+  .refine((v) => Boolean(v.userId || v.email), { message: 'Attendee requires userId or email' });
+export type EventAttendeeInput = z.infer<typeof eventAttendeeInputSchema>;
+
+export const eventLocalDateTimeSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/, 'Expected YYYY-MM-DD HH:mm:ss local wall-clock time');
+
 const eventCommon = {
   calendarId: uuidSchema,
   title: z.string().trim().min(1).max(LIMITS.EVENT_TITLE_MAX),
@@ -57,6 +72,16 @@ const eventCommon = {
   timezone: timezoneSchema,
   visibilityOverride: visibilitySchema.nullable().optional(),
   status: z.enum(['CONFIRMED', 'TENTATIVE', 'CANCELLED']).optional(),
+  /** RRULE không gồm DTSTART (vd 'FREQ=WEEKLY;BYDAY=MO;COUNT=10'); null/không có = sự kiện đơn */
+  rrule: z.string().trim().max(500).nullable().optional(),
+  /** Giờ tường địa phương của lần lặp đầu tiên 'YYYY-MM-DD HH:mm:ss' (bắt buộc khi có rrule, trừ khi suy ra từ start) */
+  recurrenceDtstartLocal: eventLocalDateTimeSchema.nullable().optional(),
+  /** IANA timezone dùng cho chuỗi lặp (mặc định = timezone của event) */
+  recurrenceTz: timezoneSchema.nullable().optional(),
+  /** Danh sách người tham dự (userId hoặc email ngoài) */
+  attendees: z.array(eventAttendeeInputSchema).max(50).optional(),
+  /** Mốc nhắc (phút trước khi bắt đầu) cho người tạo */
+  reminders: z.array(z.number().int().min(0).max(10080)).max(10).optional(),
 };
 
 export const createEventSchema = z
@@ -99,6 +124,10 @@ export const updateEventSchema = z
     timezone: timezoneSchema.optional(),
     visibilityOverride: visibilitySchema.nullable().optional(),
     status: z.enum(['CONFIRMED', 'TENTATIVE', 'CANCELLED']).optional(),
+    recurrenceDtstartLocal: eventLocalDateTimeSchema.nullable().optional(),
+    recurrenceTz: timezoneSchema.nullable().optional(),
+    rrule: z.string().trim().max(500).nullable().optional(),
+    attendees: z.array(eventAttendeeInputSchema).max(50).optional(),
     isAllDay: z.boolean().optional(),
     startAt: isoDateTimeSchema.nullable().optional(),
     endAt: isoDateTimeSchema.nullable().optional(),
@@ -107,6 +136,26 @@ export const updateEventSchema = z
   })
   .strict();
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;
+
+/** ?scope=single|following|all&occurrence=<ISO UTC hoặc YYYY-MM-DD> cho PATCH/DELETE event lặp */
+export const eventOccurrenceKeySchema = z
+  .string()
+  .regex(/^(\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z)$/, 'Invalid occurrence key');
+export const eventMutationQuerySchema = z
+  .object({
+    scope: z.enum(['single', 'following', 'all']).optional(),
+    occurrence: eventOccurrenceKeySchema.optional(),
+  })
+  .strict();
+export type EventMutationQuery = z.infer<typeof eventMutationQuerySchema>;
+
+export const eventOccurrenceQuerySchema = z.object({ occurrence: eventOccurrenceKeySchema.optional() }).strict();
+
+export const rsvpSchema = z.object({ response: z.enum(['ACCEPTED', 'DECLINED', 'TENTATIVE']) }).strict();
+export type RsvpInput = z.infer<typeof rsvpSchema>;
+
+export const eventNoteLinkSchema = z.object({ noteId: uuidSchema }).strict();
+export const eventNoteParamsSchema = z.object({ id: uuidSchema, noteId: uuidSchema }).strict();
 
 export interface EventTimingShape {
   isAllDay: boolean;

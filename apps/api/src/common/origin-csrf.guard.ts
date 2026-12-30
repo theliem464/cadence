@@ -17,6 +17,9 @@ const CSRF_EXEMPT_SUFFIXES = [
   '/auth/verify-email',
   '/auth/verify-email/resend',
 ];
+// Khách công khai (public share / public booking) không có phiên đăng nhập & không có csrf_token:
+// các endpoint dưới /public/ chỉ được bảo vệ bằng kiểm tra Origin + rate limit, và không bao giờ
+// hành động thay cho tài khoản đang đăng nhập (danh tính guest đến từ cookie share riêng).
 
 /**
  * Guard toàn cục thứ nhất:
@@ -61,6 +64,7 @@ export class OriginCsrfGuard implements CanActivate {
 
   private isCsrfExempt(path: string): boolean {
     const p = path.replace(/\/+$/, '');
+    if (p.includes('/public/')) return true;
     return CSRF_EXEMPT_SUFFIXES.some((suffix) => p === suffix || p.endsWith(suffix) || p.includes(`${suffix}/`));
   }
 }
