@@ -22,13 +22,15 @@ import {
   type RegisterInput,
   type ResetPasswordInput,
 } from '@cadence/shared';
-import { cfg } from '../../config';
 import { ApiError } from '../../common/api-error';
 import { CurrentUser, Public } from '../../common/decorators';
 import { verifyCsrfToken, type RequestWithContext } from '../../common/http';
 import { ZodBody } from '../../common/zod.pipe';
 import { AuthService } from './auth.service';
 import type { ClientMeta, IssuedTokens } from './session.service';
+
+import { isTwoFactorChallenge } from './auth.service';
+import { clearAuthCookies, setAuthCookies } from './cookies';
 
 type Authed = { id: string; role: 'SUPER_ADMIN' | 'ADMIN' | 'USER'; sessionId: string };
 
@@ -40,42 +42,17 @@ function clientMeta(req: RequestWithContext): ClientMeta {
   };
 }
 
-function cookieBase() {
-  return {
-    httpOnly: true,
-    secure: cfg.cookieSecure,
-    sameSite: 'lax' as const,
-    path: '/',
-    ...(cfg.cookieDomain ? { domain: cfg.cookieDomain } : {}),
-  };
-}
-
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
   private setAuthCookies(res: Response, tokens: IssuedTokens): void {
-    res.cookie('access_token', tokens.accessToken, {
-      ...cookieBase(),
-      maxAge: 15 * 60 * 1000,
-    });
-    res.cookie('refresh_token', tokens.refreshToken, {
-      ...cookieBase(),
-      maxAge: 30 * 24 * 3600 * 1000,
-    });
-    res.cookie('csrf_token', tokens.csrfToken, {
-      ...cookieBase(),
-      httpOnly: false, // FE đọc để gửi header X-CSRF-Token
-      maxAge: 30 * 24 * 3600 * 1000,
-    });
+    setAuthCookies(res, tokens);
   }
 
   private clearAuthCookies(res: Response): void {
-    const opts = { path: '/', ...(cfg.cookieDomain ? { domain: cfg.cookieDomain } : {}) };
-    res.clearCookie('access_token', opts);
-    res.clearCookie('refresh_token', opts);
-    res.clearCookie('csrf_token', opts);
+    clearAuthCookies(res);
   }
 
   @Public()
@@ -106,6 +83,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const result = await this.auth.login(body, clientMeta(req));
+    if (isTwoFactorChallenge(result)) return result;
     this.setAuthCookies(res, result);
     return { user: result.user, newLogin: result.newLogin, csrfToken: result.csrfToken };
   }
