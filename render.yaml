@@ -1,0 +1,58 @@
+# Render Blueprint cho backend Cadence (free tier):
+#  - cadence-api: Web Service (Docker) chạy cả API NestJS + worker BullMQ (gộp trong 1 process launcher)
+#  - cadence-redis: Render Key Value (Redis-compatible) gói free 25MB, chỉ truy cập qua private network
+# Database: Supabase (project cadence) — cần nhập DATABASE_URL khi tạo Blueprint.
+services:
+  - type: web
+    name: cadence-api
+    runtime: docker
+    plan: free
+    region: singapore
+    repo: https://github.com/theliem464/cadence
+    branch: master
+    dockerfilePath: ./docker/api-worker.Dockerfile
+    dockerContext: .
+    healthCheckPath: /readyz
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: API_PORT
+        value: "10000"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: cadence-redis
+          property: connectionString
+      - key: WEB_ORIGIN
+        value: https://cadence-nine-eta-62.vercel.app
+      - key: CORS_ORIGINS
+        value: https://cadence-nine-eta-62.vercel.app
+      - key: PUBLIC_WEB_URL
+        value: https://cadence-nine-eta-62.vercel.app
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true
+      - key: OTP_PEPPER
+        generateValue: true
+      - key: STORAGE_DRIVER
+        value: local
+      - key: STORAGE_LOCAL_DIR
+        value: /app/.data/storage
+      - key: MAIL_INLINE
+        value: "true"
+      - key: MAIL_HOST
+        value: ""
+      - key: ACCOUNT_PURGE_DAYS
+        value: "30"
+  - type: keyvalue
+    name: cadence-redis
+    plan: free
+    region: singapore
+    maxmemoryPolicy: noeviction
+    ipAllowList: []

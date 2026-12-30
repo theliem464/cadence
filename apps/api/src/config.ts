@@ -29,7 +29,7 @@ export const cfg = {
   get isTest() {
     return this.nodeEnv === 'test';
   },
-  port: Number(process.env.API_PORT ?? 4000),
+  port: Number(process.env.API_PORT ?? process.env.PORT ?? 4000),
   apiPrefix: process.env.API_GLOBAL_PREFIX ?? 'api/v1',
   webOrigin,
   corsOrigins,
@@ -71,8 +71,15 @@ export const cfg = {
     vapidSubject: process.env.VAPID_SUBJECT || 'mailto:admin@cadence.local',
   },
   collab: {
-    /** URL WebSocket công khai cho trình duyệt; mặc định ws://localhost:<API_PORT>/collab */
-    publicUrl: process.env.COLLAB_PUBLIC_URL || `ws://localhost:${process.env.API_PORT ?? 4000}/collab`,
+    /**
+     * URL WebSocket công khai cho trình duyệt; mặc định ws://localhost:<API_PORT>/collab,
+     * hoặc wss://<RENDER_EXTERNAL_HOSTNAME>/collab khi chạy trên Render.
+     */
+    publicUrl:
+      process.env.COLLAB_PUBLIC_URL ||
+      (process.env.RENDER_EXTERNAL_HOSTNAME
+        ? `wss://${process.env.RENDER_EXTERNAL_HOSTNAME}/collab`
+        : `ws://localhost:${process.env.API_PORT ?? process.env.PORT ?? 4000}/collab`),
   },
   logLevel: process.env.LOG_LEVEL ?? 'info',
 } as const;
