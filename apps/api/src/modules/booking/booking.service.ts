@@ -1006,6 +1006,7 @@ export class BookingService {
       booking: toBookingDto(row),
       bookingType: {
         name: row.booking_type_name,
+        slug: type?.slug ?? null,
         durationMinutes: type ? Number(type.duration_minutes) : Math.round((new Date(row.end_at).getTime() - new Date(row.start_at).getTime()) / 60_000),
         timezone: type?.timezone ?? 'Asia/Ho_Chi_Minh',
         locationText: type?.location_text ?? null,
