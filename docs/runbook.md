@@ -122,3 +122,16 @@ Redis: chá»‰ chá»©a dá»¯ liá»‡u táº¡m (phiÃªn Ä‘ang hoáº¡t Ä‘á»™ng, rate limit, 
 - Deploy th? công t? repo root: `pnpm dlx vercel@latest deploy --prod` (ð? có `.vercelignore` ch? upload ph?n c?n build; build web t? build `@cadence/shared` trý?c qua script `apps/web`). Chýa n?i GitHub integration nên push chýa t? deploy — cài Vercel GitHub App ho?c ch?y l?nh trên.
 - Bi?n môi trý?ng runtime: `API_INTERNAL_URL` = URL công khai c?a API NestJS (ví d? `https://cadence-api.onrender.com`) — next.config rewrite `/api/*` t?i ðó lúc build; ð?t b?ng `vercel env add API_INTERNAL_URL production` r?i deploy l?i. **Chýa ð?t** v? API/worker/Redis chýa ðý?c deploy lên host public (Vercel serverless không ch?y ðý?c NestJS + BullMQ worker + WebSocket Hocuspocus + Redis subscriber).
 
+
+## 12. Render — backend API + worker (project `cadence-api`, plan free)
+
+- Web Service: `cadence-api` (`srv-dcqfe9t9el5s738spqlg`) — https://cadence-api-7hqt.onrender.com (region `singapore`, Docker `docker/api-worker.Dockerfile`, plan `free`, health check `/readyz`, auto-deploy t? nhánh `master` repo GitHub).
+- ?nh Docker g?p **API NestJS + worker BullMQ** (launcher `scripts/start-api-worker.mjs`) ð? n?m trong 1 Web Service free (Render không có background worker free).
+- Key Value: `cadence-redis` (`red-dcqfdhvlk1mc73b3g7tg`, plan `free`, 25 MB, in-memory, ipAllowList r?ng — ch? truy c?p qua private network `redis://red-dcqfdhvlk1mc73b3g7tg:6379`).
+- Database: Supabase project `cadence` qua pooler IPv4 `aws-1-ap-southeast-1.pooler.supabase.com:5432`, role riêng `cadence_app` (DML + RLS policy `cadence_app_all`; m?t kh?u ch? n?m trong bi?n môi trý?ng Render).
+- Bi?n môi trý?ng chính trên Render: `NODE_ENV=production`, `API_PORT=10000`, `TRUST_PROXY=1`, `DATABASE_URL`, `REDIS_URL`, `WEB_ORIGIN`/`CORS_ORIGINS`/`PUBLIC_WEB_URL=https://cadence-nine-eta-62.vercel.app`, `JWT_ACCESS_SECRET`, `ENCRYPTION_KEY`, `OTP_PEPPER`, c?p `VAPID_*`, `STORAGE_DRIVER=local` + `STORAGE_LOCAL_DIR=/app/.data/storage`, `MAIL_INLINE=true`, `MAIL_HOST=` (tr?ng), `COOKIE_SECURE=true`.
+- `COLLAB_PUBLIC_URL` t? suy ra `wss://<RENDER_EXTERNAL_HOSTNAME>/collab` (= `wss://cadence-api-7hqt.onrender.com/collab`).
+- Vercel web ð? ð?t `API_INTERNAL_URL=https://cadence-api-7hqt.onrender.com` (production/preview/development) và deploy l?i.
+- Free tier: web service **ng? sau 15 phút** không có traffic (~30–60s ðánh th?c); Key Value free **m?t d? li?u khi restart** (phiên ðãng nh?p/rate limit/job queue); storage local trên Render là **? ð?a t?m** (m?t file khi restart/redeploy — nên chuy?n sang Supabase Storage/R2 khi c?n); SMTP b? ch?n trên free nên email th?t chýa g?i ðý?c (outbox/log).
+- Ki?m ch?ng end-to-end qua Vercel proxy: ðãng k? ? `/me` ? t?o/ð?c note ? presign/PUT/complete/download/xóa t?p ? collab-token (`wss://cadence-api-7hqt.onrender.com/collab`) ? link-preview ch?n SSRF 422; log Render có `worker.started` (queues `email`, `maintenance` + 5 l?ch ð?nh k?); `/readyz` = `{"status":"ready","checks":{"database":"ok","redis":"ok"}}`.
+- Lýu ? ð? bi?t: `login_logs`/`audit_logs` có trigger append-only nên xóa user ð? có login log (purge tài kho?n) s? b? ch?n b?i FK `ON DELETE SET NULL`; c?n x? l? riêng n?u dùng tính nãng xóa tài kho?n.
