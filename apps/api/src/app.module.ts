@@ -35,6 +35,13 @@ import {
   NotificationsController,
 } from './modules/notifications/notifications.controller';
 import { NotificationsService } from './modules/notifications/notifications.service';
+import {
+  AvailabilityController,
+  BookingTypesController,
+  BookingsController,
+} from './modules/booking/booking.controller';
+import { PublicBookingController } from './modules/booking/public-booking.controller';
+import { BookingService } from './modules/booking/booking.service';
 
 @Module({
   imports: [
@@ -56,6 +63,10 @@ import { NotificationsService } from './modules/notifications/notifications.serv
     AdminController,
     NotificationsController,
     NotificationPrefsController,
+    AvailabilityController,
+    BookingTypesController,
+    BookingsController,
+    PublicBookingController,
   ],
   providers: [
     PrismaService,
@@ -75,6 +86,7 @@ import { NotificationsService } from './modules/notifications/notifications.serv
     EventsService,
     AdminService,
     NotificationsService,
+    BookingService,
     { provide: APP_GUARD, useClass: OriginCsrfGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: GlobalRoleGuard },
