@@ -1,9 +1,11 @@
 'use client';
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { LIMITS } from '@cadence/shared';
 import { api, ApiError, describeError } from '@/lib/api';
+import { useMe } from '@/lib/hooks';
+import { useL } from '@/lib/p2';
 import { addDaysToDate, daysBetweenDates, localInputToIso, toDateTimeLocal } from '@/lib/format';
 import { fieldErrorMap } from '@/lib/form-errors';
 import { useI18n } from '@/lib/i18n';
@@ -139,6 +141,47 @@ export function EventModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // ---- Phase 2: lặp lại, phạm vi sửa/xoá, người tham dự, RSVP, nhắc nhở
+  const L = useL();
+  const meQuery = useMe();
+  const [rruleFreq, setRruleFreq] = useState<'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY'>('NONE');
+  const [rruleInterval, setRruleInterval] = useState(1);
+  const [rruleByDay, setRruleByDay] = useState<string[]>([]);
+  const [rruleEnd, setRruleEnd] = useState<'never' | 'count' | 'until'>('never');
+  const [rruleCount, setRruleCount] = useState(10);
+  const [rruleUntil, setRruleUntil] = useState('');
+  const [editScope, setEditScope] = useState<'single' | 'following' | 'all'>('single');
+  const [attendeesText, setAttendeesText] = useState('');
+  const [attendeesLoaded, setAttendeesLoaded] = useState(false);
+  const [reminderOffsets, setReminderOffsets] = useState<number[]>([]);
+  const [rsvpState, setRsvpState] = useState<'NONE' | 'NEEDS_ACTION' | 'ACCEPTED' | 'DECLINED' | 'TENTATIVE'>('NONE');
+  const [rsvpBusy, setRsvpBusy] = useState(false);
+
+  useEffect(() => {
+    if (mode !== 'edit' || !event?.id) return;
+    let cancelled = false;
+    api
+      .get<{ items: Array<{ userId: string | null; email: string | null; isOrganizer: boolean; responseStatus: string }> }>(`/events/${event.id}/attendees`)
+      .then((res) => {
+        if (cancelled) return;
+        const others = res.items.filter((a) => !a.isOrganizer);
+        setAttendeesText(others.map((a) => a.email).filter(Boolean).join(', '));
+        setAttendeesLoaded(true);
+        const mine = res.items.find((a) => a.userId && a.userId === meQuery.data?.user.id && !a.isOrganizer);
+        if (mine) setRsvpState(mine.responseStatus as typeof rsvpState);
+      })
+      .catch(() => undefined);
+    api
+      .get<{ offsets: number[] }>(`/events/${event.id}/reminders`)
+      .then((res) => {
+        if (!cancelled) setReminderOffsets(res.offsets ?? []);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, event?.id]);
 
   const selectedCalendar = useMemo(
     () => calendars.find((calendar) => calendar.id === calendarId) ?? null,
@@ -162,6 +205,27 @@ export function EventModal({
       // Sự kiện cả ngày 1 ngày có endDate = hôm sau (độc quyền) → giờ kết thúc cùng ngày.
       setEndLocal(`${endDate && days > 1 ? endDate : s}T10:00`);
     }
+  }
+
+  function buildRrule(): string | null {
+    if (mode !== 'create' || rruleFreq === 'NONE') return null;
+    const parts = [`FREQ=${rruleFreq}`];
+    if (rruleInterval > 1) parts.push(`INTERVAL=${Math.max(1, Math.floor(rruleInterval))}`);
+    if (rruleFreq === 'WEEKLY' && rruleByDay.length > 0) parts.push(`BYDAY=${rruleByDay.join(',')}`);
+    const datePart = allDay ? startDate : startLocal ? startLocal.slice(0, 10) : startDate;
+    if (rruleFreq === 'MONTHLY') parts.push(`BYMONTHDAY=${Number((datePart || '').slice(8, 10)) || 1}`);
+    if (rruleFreq === 'YEARLY') parts.push(`BYMONTH=${Number((datePart || '').slice(5, 7)) || 1}`);
+    if (rruleEnd === 'count') parts.push(`COUNT=${Math.min(1000, Math.max(1, Math.floor(rruleCount)))}`);
+    if (rruleEnd === 'until' && rruleUntil) parts.push(`UNTIL=${rruleUntil.replace(/-/g, '')}T235959Z`);
+    return parts.join(';');
+  }
+
+  function parseAttendees() {
+    return attendeesText
+      .split(/[,\n;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((email) => ({ email }));
   }
 
   function validate(): { ok: true; payload: CreateEventInput | UpdateEventInput } | { ok: false } {
@@ -212,9 +276,15 @@ export function EventModal({
     };
 
     if (mode === 'create') {
-      const payload: CreateEventInput = allDay
+      const base: CreateEventInput = allDay
         ? { calendarId: targetCalendarId, ...common, isAllDay: true, startDate, endDate }
         : { calendarId: targetCalendarId, ...common, isAllDay: false, startAt: isoStart as string, endAt: isoEnd as string };
+      const payload: CreateEventInput = {
+        ...base,
+        ...(buildRrule() ? { rrule: buildRrule() } : {}),
+        ...(parseAttendees().length > 0 ? { attendees: parseAttendees() } : {}),
+        ...(reminderOffsets.length > 0 ? { reminders: reminderOffsets } : {}),
+      };
       return { ok: true, payload };
     }
 
@@ -222,6 +292,7 @@ export function EventModal({
     const payload: UpdateEventInput = allDay
       ? { ...common, isAllDay: true, startDate, endDate, startAt: null, endAt: null }
       : { ...common, isAllDay: false, startAt: isoStart as string, endAt: isoEnd as string, startDate: null, endDate: null };
+    if (attendeesLoaded || parseAttendees().length > 0) payload.attendees = parseAttendees();
     return { ok: true, payload };
   }
 
@@ -241,7 +312,8 @@ export function EventModal({
         await api.post<FullEvent>('/events', result.payload);
         showToast(t('event.created'));
       } else if (event) {
-        await api.patch(`/events/${event.id}`, result.payload);
+        const scopeQs = event.isRecurring && event.occurrenceKey ? `?scope=${editScope}&occurrence=${encodeURIComponent(event.occurrenceKey)}` : '';
+        await api.patch(`/events/${event.id}${scopeQs}`, result.payload);
         showToast(t('event.updated'));
       }
       await refreshEvents();
@@ -266,7 +338,8 @@ export function EventModal({
     setDeleting(true);
     setDeleteError(null);
     try {
-      await api.del(`/events/${event.id}`);
+      const scopeQs = event.isRecurring && event.occurrenceKey ? `?scope=${editScope}&occurrence=${encodeURIComponent(event.occurrenceKey)}` : '';
+      await api.del(`/events/${event.id}${scopeQs}`);
       showToast(t('event.deleted'));
       setConfirmDelete(false);
       await refreshEvents();
@@ -574,6 +647,153 @@ export function EventModal({
                   {t('event.openMeeting')}
                 </a>
               ) : null}
+            </div>
+          ) : null}
+
+          {/* Phase 2: phạm vi sửa/xoá cho sự kiện lặp */}
+          {mode === 'edit' && event?.isRecurring && event.occurrenceKey ? (
+            <fieldset className="rounded-lg border border-line p-3">
+              <legend className="px-1 text-sm font-medium text-ink">{L('Áp dụng thay đổi cho', 'Apply changes to')}</legend>
+              <div className="flex flex-col gap-1.5 text-sm text-ink">
+                {(['single', 'following', 'all'] as const).map((sc) => (
+                  <label key={sc} className="flex items-center gap-2">
+                    <input type="radio" name="edit-scope" checked={editScope === sc} onChange={() => setEditScope(sc)} disabled={saving || deleting} />
+                    {sc === 'single' ? L('Chỉ lần này', 'This occurrence only') : sc === 'following' ? L('Lần này và các lần sau', 'This and following occurrences') : L('Tất cả các lần', 'All occurrences')}
+                  </label>
+                ))}
+              </div>
+              <p className="mt-1 text-xs text-muted">{L('Sự kiện lặp: quy tắc lặp (RRULE) hiện chưa sửa được trong biểu mẫu này — hãy tạo chuỗi mới nếu cần đổi quy tắc.', 'Recurring event: the RRULE itself cannot be edited in this form yet — create a new series to change the rule.')}</p>
+            </fieldset>
+          ) : null}
+
+          {/* Phase 2: tạo sự kiện lặp */}
+          {mode === 'create' ? (
+            <fieldset className="space-y-3 rounded-lg border border-line p-3">
+              <legend className="px-1 text-sm font-medium text-ink">{L('Lặp lại', 'Repeat')}</legend>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field id="event-rrule-freq" label={L('Tần suất', 'Frequency')}>
+                  <Select id="event-rrule-freq" value={rruleFreq} onChange={(e) => setRruleFreq(e.target.value as typeof rruleFreq)} disabled={saving}>
+                    <option value="NONE">{L('Không lặp', 'Does not repeat')}</option>
+                    <option value="DAILY">{L('Hàng ngày', 'Daily')}</option>
+                    <option value="WEEKLY">{L('Hàng tuần', 'Weekly')}</option>
+                    <option value="MONTHLY">{L('Hàng tháng', 'Monthly')}</option>
+                    <option value="YEARLY">{L('Hàng năm', 'Yearly')}</option>
+                  </Select>
+                </Field>
+                {rruleFreq !== 'NONE' ? (
+                  <>
+                    <Field id="event-rrule-interval" label={L('Mỗi (khoảng)', 'Every')}>
+                      <Input id="event-rrule-interval" type="number" min={1} max={100} value={rruleInterval} onChange={(e) => setRruleInterval(Number(e.target.value))} disabled={saving} />
+                    </Field>
+                    <Field id="event-rrule-end" label={L('Kết thúc', 'Ends')}>
+                      <Select id="event-rrule-end" value={rruleEnd} onChange={(e) => setRruleEnd(e.target.value as typeof rruleEnd)} disabled={saving}>
+                        <option value="never">{L('Không bao giờ', 'Never')}</option>
+                        <option value="count">{L('Sau số lần', 'After N times')}</option>
+                        <option value="until">{L('Đến ngày', 'On date')}</option>
+                      </Select>
+                    </Field>
+                  </>
+                ) : null}
+              </div>
+              {rruleFreq === 'WEEKLY' ? (
+                <div className="flex flex-wrap gap-2" role="group" aria-label={L('Các thứ trong tuần', 'Days of week')}>
+                  {[
+                    ['MO', 'T2', 'Mon'], ['TU', 'T3', 'Tue'], ['WE', 'T4', 'Wed'], ['TH', 'T5', 'Thu'], ['FR', 'T6', 'Fri'], ['SA', 'T7', 'Sat'], ['SU', 'CN', 'Sun'],
+                  ].map(([code, vi, en]) => {
+                    const on = rruleByDay.includes(code);
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setRruleByDay((prev) => (on ? prev.filter((d) => d !== code) : [...prev, code]))}
+                        className={cn('rounded-lg border px-2.5 py-1 text-sm font-medium', on ? 'border-accent bg-accent text-accent-fg' : 'border-line bg-panel text-ink')}
+                      >
+                        {L(vi, en)}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+              {rruleFreq !== 'NONE' && rruleEnd === 'count' ? (
+                <Field id="event-rrule-count" label={L('Số lần lặp', 'Number of occurrences')}>
+                  <Input id="event-rrule-count" type="number" min={1} max={1000} value={rruleCount} onChange={(e) => setRruleCount(Number(e.target.value))} className="max-w-[10rem]" disabled={saving} />
+                </Field>
+              ) : null}
+              {rruleFreq !== 'NONE' && rruleEnd === 'until' ? (
+                <Field id="event-rrule-until" label={L('Lặp đến hết ngày', 'Repeat until')}>
+                  <Input id="event-rrule-until" type="date" value={rruleUntil} onChange={(e) => setRruleUntil(e.target.value)} className="max-w-[14rem]" disabled={saving} />
+                </Field>
+              ) : null}
+              {rruleFreq !== 'NONE' ? <p className="text-xs text-muted">{L('Chuỗi lặp giữ đúng giờ địa phương kể cả khi đổi giờ mùa hè (DST).', 'Recurrence keeps the local wall-clock time across DST changes.')}</p> : null}
+            </fieldset>
+          ) : null}
+
+          {/* Phase 2: người tham dự, nhắc nhở, RSVP */}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field id="event-attendees" label={L('Người tham dự (email, cách nhau bởi dấu phẩy)', 'Attendees (emails, comma separated)')}>
+              <Input
+                id="event-attendees"
+                value={attendeesText}
+                onChange={(e) => setAttendeesText(e.target.value)}
+                placeholder="an@example.com, bao@example.com"
+                disabled={saving || (mode === 'edit' && !attendeesLoaded)}
+              />
+            </Field>
+            <div className="space-y-1.5">
+              <span className="block text-sm font-medium text-ink">{L('Nhắc nhở trước (cho bạn)', 'Remind me before')}</span>
+              <div className="flex flex-wrap gap-3 text-sm text-ink">
+                {[[1440, '1 ngày', '1 day'], [60, '1 giờ', '1 hour'], [15, '15 phút', '15 min'], [5, '5 phút', '5 min']].map(([min, vi, en]) => {
+                  const on = reminderOffsets.includes(min as number);
+                  return (
+                    <label key={min} className="flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        disabled={saving || (mode === 'edit' && !attendeesLoaded)}
+                        onChange={(e) => setReminderOffsets((prev) => (e.target.checked ? Array.from(new Set([...prev, min as number])) : prev.filter((x) => x !== min)))}
+                      />
+                      {L(vi as string, en as string)}
+                    </label>
+                  );
+                })}
+              </div>
+              {mode === 'edit' ? <p className="text-xs text-muted">{L('Mốc nhắc tuỳ chỉnh khác (nếu có) được giữ nguyên khi không đổi lựa chọn này.', 'Other custom reminder offsets (if any) are kept when these checkboxes stay untouched.')}</p> : null}
+            </div>
+          </div>
+
+          {mode === 'edit' && event && rsvpState !== 'NONE' ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-3">
+              <span className="text-sm font-medium text-ink">{L('Trả lời lời mời:', 'Your RSVP:')}</span>
+              {([
+                ['ACCEPTED', 'Tham gia', 'Going'],
+                ['TENTATIVE', 'Có thể', 'Maybe'],
+                ['DECLINED', 'Từ chối', 'Decline'],
+              ] as const).map(([val, vi, en]) => (
+                <Button
+                  key={val}
+                  size="sm"
+                  variant={rsvpState === val ? 'primary' : 'outline'}
+                  loading={rsvpBusy && rsvpState !== val ? false : rsvpBusy}
+                  disabled={rsvpBusy}
+                  onClick={() =>
+                    void (async () => {
+                      setRsvpBusy(true);
+                      try {
+                        await api.post(`/events/${event.id}/rsvp`, { response: val });
+                        setRsvpState(val);
+                        showToast(L('Đã ghi nhận câu trả lời của bạn.', 'Your response was saved.'), 'success');
+                      } catch (err) {
+                        showToast(describeError(err, (k) => k), 'error');
+                      } finally {
+                        setRsvpBusy(false);
+                      }
+                    })()
+                  }
+                >
+                  {L(vi, en)}
+                </Button>
+              ))}
             </div>
           ) : null}
         </form>

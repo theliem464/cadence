@@ -10,6 +10,7 @@ import { ROLE_BADGE, ROLE_KEY, VISIBILITY_KEY } from '@/lib/labels';
 import { queryKeys } from '@/lib/query';
 import type { Calendar, Visibility } from '@/lib/types';
 import { PencilIcon, PlusIcon, TrashIcon } from '@/components/icons';
+import { ShareModal } from '@/components/share-modal';
 import { useToast } from '@/components/toast';
 import {
   Alert,
@@ -205,6 +206,7 @@ export function CalendarPanel({
   const [dialog, setDialog] = useState<PanelDialog>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [shareCalendar, setShareCalendar] = useState<Calendar | null>(null);
 
   const sorted = useMemo(
     () =>
@@ -302,6 +304,9 @@ export function CalendarPanel({
                   </div>
                   {calendar.role === 'OWNER' ? (
                     <div className="flex shrink-0 items-center">
+                      <Button variant="ghost" size="sm" onClick={() => setShareCalendar(calendar)}>
+                        {t('nav.notes') === 'Ghi chú' ? 'Chia sẻ' : 'Share'}
+                      </Button>
                       <IconButton
                         label={t('calendar.editCalendar', { name: calendar.name })}
                         onClick={() => setDialog({ kind: 'edit', calendar })}
@@ -326,6 +331,20 @@ export function CalendarPanel({
           })}
         </ul>
       )}
+
+      {shareCalendar ? (
+        <ShareModal
+          open
+          onClose={() => setShareCalendar(null)}
+          type="calendars"
+          resourceId={shareCalendar.id}
+          resourceName={shareCalendar.name}
+          onChanged={() => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.calendars });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.events });
+          }}
+        />
+      ) : null}
 
       {dialog?.kind === 'create' ? (
         <CalendarFormDialog

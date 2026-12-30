@@ -46,7 +46,11 @@ export interface Preferences {
 export interface MeResponse {
   user: PublicUser;
   preferences: Preferences | null;
-  auth: { hasPassword: boolean; twoFactorEnabled: boolean };
+  auth: {
+    hasPassword: boolean;
+    twoFactorEnabled: boolean;
+    linkedProviders?: Array<{ provider: 'GOOGLE' | 'GITHUB' | 'MICROSOFT'; email: string | null; linkedAt: string }>;
+  };
 }
 
 export interface LoginResponse {
@@ -222,8 +226,22 @@ export interface FullEvent {
   visibilityOverride: Visibility | null;
   status: EventStatus;
   isRecurring: boolean;
+  /** Phase 2: trường lặp & occurrence (chỉ có khi sự kiện lặp / là 1 lần lặp) */
+  rrule?: string | null;
+  recurrenceTz?: string | null;
+  seriesId?: string;
+  isRecurringOccurrence?: boolean;
+  occurrenceKey?: string | null;
+  occurrenceStartAt?: string | null;
+  originalStartAt?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface EventAttendeeInput {
+  userId?: string;
+  email?: string;
+  displayName?: string;
 }
 
 export interface BusyEvent {
@@ -251,6 +269,9 @@ export interface CreateEventPayload {
   isAllDay: false;
   startAt: string;
   endAt: string;
+  rrule?: string | null;
+  attendees?: EventAttendeeInput[];
+  reminders?: number[];
 }
 
 export interface CreateEventAllDayPayload {
@@ -267,6 +288,9 @@ export interface CreateEventAllDayPayload {
   isAllDay: true;
   startDate: string;
   endDate: string;
+  rrule?: string | null;
+  attendees?: EventAttendeeInput[];
+  reminders?: number[];
 }
 
 export type CreateEventInput = CreateEventPayload | CreateEventAllDayPayload;
@@ -286,6 +310,8 @@ export interface UpdateEventInput {
   endAt?: string | null;
   startDate?: string | null;
   endDate?: string | null;
+  rrule?: string | null;
+  attendees?: EventAttendeeInput[];
 }
 
 // ---------------------------------------------------------------- admin

@@ -20,12 +20,14 @@ import {
   XIcon,
 } from './icons';
 import { useToast } from './toast';
+import { NotificationBell } from './notification-bell';
 import { LangToggle, ThemeToggle } from './toggles';
 import { Alert, Button, PageSpinner, buttonClasses, cn } from './ui';
 
 interface NavItem {
   href: string;
-  labelKey: 'nav.notes' | 'nav.calendar' | 'nav.settings' | 'nav.admin';
+  labelKey?: 'nav.notes' | 'nav.calendar' | 'nav.settings' | 'nav.admin';
+  label?: { vi: string; en: string };
   icon: typeof NoteIcon;
 }
 
@@ -34,6 +36,8 @@ function useNavItems(me: MeResponse | undefined): NavItem[] {
   const items: NavItem[] = [
     { href: '/notes', labelKey: 'nav.notes', icon: NoteIcon },
     { href: '/calendar', labelKey: 'nav.calendar', icon: CalendarIcon },
+    { href: '/bookings', label: { vi: 'Đặt lịch', en: 'Bookings' }, icon: CalendarIcon },
+    { href: '/shared', label: { vi: 'Được chia sẻ', en: 'Shared with me' }, icon: NoteIcon },
     { href: '/settings', labelKey: 'nav.settings', icon: SettingsIcon },
   ];
   if (isAdmin) items.push({ href: '/admin', labelKey: 'nav.admin', icon: ShieldIcon });
@@ -52,6 +56,7 @@ function SidebarContent({
   onNavigate?: () => void;
 }) {
   const { t } = useI18n();
+  const { locale } = useI18n();
   const role = me.user.globalRole;
   const roleLabel = t(role === 'SUPER_ADMIN' ? 'role.SUPER_ADMIN' : role === 'ADMIN' ? 'role.ADMIN' : 'role.USER');
   return (
@@ -81,7 +86,7 @@ function SidebarContent({
                   )}
                 >
                   <Icon className="h-[1.15rem] w-[1.15rem] shrink-0" />
-                  <span>{t(item.labelKey)}</span>
+                  <span>{item.labelKey ? t(item.labelKey) : item.label ? (locale === 'en' ? item.label.en : item.label.vi) : item.href}</span>
                 </Link>
               </li>
             );
@@ -212,6 +217,7 @@ function ShellFrame({ me, children }: { me: MeResponse; children: ReactNode }) {
             </button>
             <span className="text-sm font-semibold text-ink lg:hidden">Cadence</span>
             <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
+              <NotificationBell />
               <LangToggle compact />
               <ThemeToggle compact persist />
               <span

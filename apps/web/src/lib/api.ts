@@ -84,6 +84,8 @@ export interface RequestOptions {
   auth?: 'auto' | 'none';
   keepalive?: boolean;
   signal?: AbortSignal;
+  /** Header bổ sung (ví dụ Idempotency-Key cho public booking) */
+  headers?: Record<string, string>;
 }
 
 function currentLocale(): 'vi' | 'en' {
@@ -250,7 +252,7 @@ export async function apiFetch<T = unknown>(path: string, opts: RequestOptions =
     fetch(url, {
       method,
       credentials: 'include',
-      headers: buildHeaders(method, hasBody),
+      headers: { ...buildHeaders(method, hasBody), ...(opts.headers ?? {}) },
       body: serialized,
       keepalive: opts.keepalive,
       signal: opts.signal,

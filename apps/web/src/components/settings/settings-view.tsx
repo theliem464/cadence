@@ -23,6 +23,7 @@ import type {
 import { useToast } from '@/components/toast';
 import { Alert, Badge, Button, Field, Input, PageSpinner, Select, cn } from '@/components/ui';
 import { DangerSection, LoginLogsSection, SessionsSection } from './settings-security';
+import { SettingsPhase2 } from './settings-phase2';
 
 const SECTION_LINKS: Array<{ id: string; labelKey: TranslationKey }> = [
   { id: 'profile', labelKey: 'settings.profile.title' },
@@ -581,6 +582,7 @@ export function SettingsView() {
           <Section id="danger" title={t('settings.danger.title')} danger>
             <DangerSection me={me} />
           </Section>
+          <SettingsPhase2 />
         </div>
       </div>
     </div>

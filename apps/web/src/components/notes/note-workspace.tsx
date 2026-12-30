@@ -55,6 +55,9 @@ import {
   cn,
 } from '@/components/ui';
 import { EditorToolbar } from './editor-toolbar';
+import { ShareModal } from '@/components/share-modal';
+import { CommentsPanel, type CommentAnchorInput } from '@/components/comments-panel';
+import { VersionsPanel } from '@/components/versions-panel';
 import { LinkDialog, MoveDialog, TagsDialog } from './note-dialogs';
 
 const AUTOSAVE_DELAY_MS = 1000;
@@ -224,6 +227,9 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
   const [linkInitial, setLinkInitial] = useState('');
   const [tagsOpen, setTagsOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [sidePanel, setSidePanel] = useState<'comments' | 'versions' | null>(null);
+  const [commentAnchor, setCommentAnchor] = useState<CommentAnchorInput | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmPermanent, setConfirmPermanent] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -654,6 +660,35 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
                 <ArchiveIcon className="h-[1.15rem] w-[1.15rem]" />
               </Button>
               <span className="mx-0.5 hidden h-5 w-px bg-line sm:inline-block" aria-hidden="true" />
+              {accessState.role === 'OWNER' ? (
+                <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
+                  {locale === 'en' ? 'Share' : 'Chia sẻ'}
+                </Button>
+              ) : null}
+              <Button variant={sidePanel === 'comments' ? 'primary' : 'secondary'} size="sm" onClick={() => setSidePanel(sidePanel === 'comments' ? null : 'comments')}>
+                {locale === 'en' ? 'Comments' : 'Bình luận'}
+              </Button>
+              <Button variant={sidePanel === 'versions' ? 'primary' : 'secondary'} size="sm" onClick={() => setSidePanel(sidePanel === 'versions' ? null : 'versions')}>
+                {locale === 'en' ? 'History' : 'Lịch sử'}
+              </Button>
+              {canEdit && editor ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    const { from, to } = editor.state.selection;
+                    if (from === to) {
+                      showToast(locale === 'en' ? 'Select some text in the note first.' : 'Hãy bôi chọn một đoạn văn bản trong ghi chú trước.', 'info');
+                      return;
+                    }
+                    const text = editor.state.doc.textBetween(from, to, ' ').slice(0, 2000);
+                    setCommentAnchor({ from, to, text });
+                    setSidePanel('comments');
+                  }}
+                >
+                  {locale === 'en' ? 'Comment on selection' : 'Bình luận đoạn chọn'}
+                </Button>
+              ) : null}
               <Button variant="secondary" size="sm" onClick={() => setTagsOpen(true)}>
                 <TagIcon className="h-4 w-4" />
                 <span>{t('note.tags')}</span>
@@ -815,6 +850,45 @@ function NoteEditorView({ noteId, initialNote }: { noteId: string; initialNote: 
           <EditorContent editor={editor} className="mt-2 px-0.5 sm:px-1" />
         </div>
       </div>
+
+      {/* Bảng phụ Phase 2: bình luận (+ @mention, anchor đoạn chọn) & lịch sử phiên bản */}
+      {!isDeleted && sidePanel ? (
+        <div className="rounded-xl border border-line bg-panel p-4 sm:p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-ink">
+              {sidePanel === 'comments' ? (locale === 'en' ? 'Comments' : 'Bình luận') : locale === 'en' ? 'Version history' : 'Lịch sử phiên bản'}
+            </h2>
+            <Button variant="ghost" size="sm" onClick={() => setSidePanel(null)}>
+              {locale === 'en' ? 'Close' : 'Đóng'}
+            </Button>
+          </div>
+          {sidePanel === 'comments' ? (
+            <CommentsPanel
+              resourceType="NOTE"
+              resourceId={noteId}
+              mentionResource={{ type: 'notes', id: noteId }}
+              anchor={commentAnchor}
+              onAnchorConsumed={() => setCommentAnchor(null)}
+            />
+          ) : (
+            <VersionsPanel noteId={noteId} canEdit={canEdit} onRestored={() => void reloadFromServer()} />
+          )}
+        </div>
+      ) : null}
+
+      {shareOpen ? (
+        <ShareModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          type="notes"
+          resourceId={noteId}
+          resourceName={title || (locale === 'en' ? '(Untitled)' : '(Không tiêu đề)')}
+          onChanged={() => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.note(noteId) });
+            void reloadFromServer();
+          }}
+        />
+      ) : null}
 
       {/* Hộp thoại */}
       {linkOpen && editor ? (
