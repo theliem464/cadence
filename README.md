@@ -80,5 +80,5 @@ Bộ test API tự reset schema DB `cadence_test`, chạy toàn bộ migration t
 | Phase | Trạng thái |
 | --- | --- |
 | 1. MVP | Hoàn thành & kiểm chứng — xem [`docs/phase-1-bao-cao.md`](docs/phase-1-bao-cao.md) |
-| 2. Collaboration | Chưa bắt đầu (chờ xác nhận Phase 1) |
-| 3. Advanced | Chưa bắt đầu |
+| 2. Collaboration | Hoàn thành & kiểm chứng — xem [`docs/phase-2-bao-cao.md`](docs/phase-2-bao-cao.md) (một số mục UI chưa kiểm chứng tương tác trình duyệt, ghi rõ trong báo cáo) |
+| 3. Advanced | Chưa bắt đầu (chờ xác nhận Phase 2) |

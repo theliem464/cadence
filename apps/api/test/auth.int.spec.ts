@@ -160,12 +160,18 @@ describe('Auth: đăng ký, đăng nhập, cookie & CSRF', () => {
         ip_address: '203.0.113.77', device_name: 'Chrome trên Windows', browser: 'Chrome', os: 'Windows',
       },
     });
-    const res = await makeClient(ctx).post(`${API}/auth/login`, { identifier: email, password: STRONG_PASSWORD });
+    const newIpClient = makeClient(ctx);
+    const res = await newIpClient.post(`${API}/auth/login`, { identifier: email, password: STRONG_PASSWORD });
     expect(res.status).toBe(200);
     expect(res.body.newLogin).toEqual({ isNewIp: true, isNewDevice: false });
     const log = await ctx.prisma.loginLog.findFirst({ where: { user_id: u.id, success: true }, orderBy: { created_at: 'desc' } });
     expect(log?.is_new_ip).toBe(true);
     expect(log?.is_new_device).toBe(false);
+    // Cảnh báo bảo mật luôn được gửi (in-app + email) khi đăng nhập từ IP mới
+    const notifs = await newIpClient.get(`${API}/notifications?limit=10`);
+    expect(notifs.body.items.some((n: { type: string; isSecurity: boolean; title: string }) => n.type === 'SECURITY_ALERT' && n.isSecurity && n.title.includes('IP/thiết bị mới'))).toBe(true);
+    const outbox = await readOutbox(ctx);
+    expect(outbox.some((m) => m.to === email && m.subject.includes('Cảnh báo đăng nhập'))).toBe(true);
   });
 
   it('rate limit đăng ký theo IP (10/giờ) và quên mật khẩu theo IP (15/giờ)', async () => {

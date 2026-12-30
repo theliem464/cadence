@@ -17,6 +17,7 @@ import { ApiError } from '../../common/api-error';
 import { normalizeIp, randomToken, sha256hex } from '../../common/crypto';
 import { parseUserAgent } from '../../common/user-agent';
 import { SessionService, type ClientMeta, type IssuedTokens } from './session.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { toPublicUser, type PublicUser } from '../users/user.mapper';
 
 // Argon2id đúng đặc tả: m = 19 MiB, t = 2, p = 1
@@ -58,6 +59,7 @@ export class AuthService {
     private readonly settings: SettingsService,
     private readonly audit: AuditService,
     private readonly mail: MailService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // ------------------------------------------------------------------ register
@@ -241,6 +243,19 @@ export class AuthService {
       changes: { isNewIp, isNewDevice, browser: ua.browser, os: ua.os },
       ...meta,
     });
+    // Cảnh báo bảo mật khi đăng nhập từ IP/thiết bị mới: luôn gửi (bỏ qua công tắc & giờ yên tĩnh)
+    if (isNewIp || isNewDevice) {
+      await this.notifications.notify({
+        userId: user.id,
+        type: 'SECURITY_ALERT',
+        title: 'Cảnh báo đăng nhập từ IP/thiết bị mới',
+        body: `Tài khoản của bạn vừa đăng nhập từ ${ua.deviceName}${isNewIp ? ' — IP mới' : ''}${isNewDevice ? ' — thiết bị mới' : ''}. Nếu không phải bạn, hãy đổi mật khẩu và thu hồi các phiên đăng nhập.`,
+        data: { isNewIp, isNewDevice, url: '/settings' },
+        isSecurity: true,
+        dedupeKey: `security-login:${user.id}:${Date.now()}`,
+        email: true,
+      });
+    }
     return { user: toPublicUser(updated), ...tokens, newLogin: { isNewIp, isNewDevice } };
   }
 

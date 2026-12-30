@@ -70,6 +70,9 @@ Redis: chỉ chứa dữ liệu tạm (phiên đang hoạt động, rate limit, 
 - `maintenance`:
   - `trash-purge` (mỗi giờ): xóa vĩnh viễn note/folder có `purge_at <= now()` (cascade versions, attachments, comments, tags…); dọn refresh token/phiên/verification token hết hạn.
   - `account-purge` (02:30): xóa user `PENDING_DELETION` có `deleted_at` quá `ACCOUNT_PURGE_DAYS` (mặc định 30).
+  - `booking-expire` (mỗi phút — Phase 2): booking `PENDING` quá `expires_at` → `EXPIRED`, nhả slot.
+  - `invite-expire` (mỗi 10 phút — Phase 2): lời mời `PENDING` quá hạn → `EXPIRED`.
+  - `reminder-dispatch` (mỗi phút — Phase 2): materialize `reminder_deliveries` (dedupe_key UNIQUE, nhìn lại 5 phút), kiểm tra lại quyền xem event + occurrence còn đúng giờ, gửi thông báo in-app + đẩy email vào queue `email`; lỗi gửi thử lại tối đa 3 lần rồi `FAILED`.
   - Chạy thủ công 1 lần: `node apps/worker/dist/main.js --once` (in kết quả JSON).
 - Job idempotent nhờ `deleteMany` theo điều kiện; lỗi được log `maintenance.failed` / `email.failed` và BullMQ tự retry theo cấu hình.
 
