@@ -1,4 +1,4 @@
-import type { ResourceRole } from '@cadence/shared';
+import { normalizeRrule, type ResourceRole } from '@cadence/shared';
 
 export type EventVisibility = 'FULL_DETAILS' | 'BUSY_ONLY' | 'PRIVATE';
 
@@ -28,6 +28,10 @@ export interface PrivacyEvent {
   status: 'CONFIRMED' | 'TENTATIVE' | 'CANCELLED';
   created_at: Date;
   updated_at: Date;
+  /** Các trường Phase 2 (tuỳ chọn để không phá vỡ các object PrivacyEvent tối thiểu trong unit test). */
+  series_id?: string;
+  recurrence_tz?: string | null;
+  recurrence_dtstart_local?: Date | string | null;
 }
 
 export interface FullEventDto {
@@ -52,6 +56,14 @@ export interface FullEventDto {
   isRecurring: boolean;
   createdAt: string;
   updatedAt: string;
+  /** Phase 2 — recurrence metadata */
+  rrule: string | null;
+  recurrenceTz: string | null;
+  isRecurringOccurrence: boolean;
+  occurrenceKey: string | null;
+  occurrenceStartAt: string | null;
+  seriesId: string;
+  originalStartAt: string | null;
 }
 
 /** Khung giờ "Bận": TUYỆT ĐỐI không chứa id, tiêu đề, mô tả, địa điểm, người tạo hay attendees. */
@@ -65,6 +77,21 @@ export interface BusyEventDto {
 }
 
 export type SerializedEvent = FullEventDto | BusyEventDto;
+
+/** Metadata của một occurrence đã được mở rộng từ master lặp. */
+export interface OccurrenceMeta {
+  masterId: string;
+  seriesId: string;
+  /** RRULE đã chuẩn hóa (không có tiền tố 'RRULE:') */
+  rrule: string;
+  recurrenceTz: string | null;
+  /** timed: ISO UTC gốc; all-day: 'YYYY-MM-DD' */
+  occurrenceKey: string;
+  /** Thời điểm bắt đầu gốc (UTC) của occurrence */
+  occurrenceStartAt: Date;
+  /** timed: ISO UTC gốc; all-day: 'YYYY-MM-DD' (giống occurrenceKey) */
+  originalStartAt: string;
+}
 
 export function effectiveVisibility(event: Pick<PrivacyEvent, 'visibility_override'>, calendar: PrivacyCalendar): EventVisibility {
   return event.visibility_override ?? calendar.default_visibility;
@@ -92,6 +119,30 @@ export function toFullEventDto(e: PrivacyEvent): FullEventDto {
     isRecurring: e.rrule !== null,
     createdAt: e.created_at.toISOString(),
     updatedAt: e.updated_at.toISOString(),
+    rrule: e.rrule ? normalizeRrule(e.rrule) : null,
+    recurrenceTz: e.recurrence_tz ?? null,
+    isRecurringOccurrence: false,
+    occurrenceKey: null,
+    occurrenceStartAt: null,
+    seriesId: e.series_id ?? e.id,
+    originalStartAt: null,
+  };
+}
+
+/** DTO đầy đủ cho một occurrence đã mở rộng (id vẫn là id của master). */
+export function toFullOccurrenceDto(e: PrivacyEvent, meta: OccurrenceMeta): FullEventDto {
+  return {
+    ...toFullEventDto(e),
+    id: meta.masterId,
+    isAllDay: e.is_all_day,
+    rrule: meta.rrule,
+    recurrenceTz: meta.recurrenceTz,
+    isRecurring: true,
+    isRecurringOccurrence: true,
+    occurrenceKey: meta.occurrenceKey,
+    occurrenceStartAt: meta.occurrenceStartAt.toISOString(),
+    seriesId: meta.seriesId,
+    originalStartAt: meta.originalStartAt,
   };
 }
 
@@ -128,6 +179,24 @@ export function serializeEventForAccess(
   if (visibility === 'PRIVATE') return null;
   if (visibility === 'BUSY_ONLY') return toBusyEventDto(event);
   return toFullEventDto(event);
+}
+
+/**
+ * Serialize một occurrence đã mở rộng. `view` là các trường hiệu lực của occurrence
+ * (đã gộp exception + thời gian hiệu lực). Quyền riêng tư dùng đúng thứ tự:
+ * OWNER → đầy đủ; non-owner: view.visibility_override (đã là exception ?? master) ?? calendar.default_visibility.
+ */
+export function serializeOccurrenceForAccess(
+  view: PrivacyEvent,
+  calendar: PrivacyCalendar,
+  access: { role: ResourceRole },
+  meta: OccurrenceMeta,
+): SerializedEvent | null {
+  if (access.role === 'OWNER') return toFullOccurrenceDto(view, meta);
+  const visibility = effectiveVisibility(view, calendar);
+  if (visibility === 'PRIVATE') return null;
+  if (visibility === 'BUSY_ONLY') return toBusyEventDto(view);
+  return toFullOccurrenceDto(view, meta);
 }
 
 /** Sự kiện PRIVATE chỉ OWNER được sửa/xóa/xem chi tiết. */

@@ -86,8 +86,11 @@ describe('Event: tạo/sửa/xóa, validate thời gian, khoảng truy vấn', (
       400,
       'VALIDATION_ERROR',
     );
-    // rrule không được chấp nhận ở Phase 1
-    expectError(await client.post(`${API}/events`, { ...timed(cal.id), rrule: 'FREQ=DAILY' }), 400, 'VALIDATION_ERROR');
+    // Phase 2: rrule hợp lệ được chấp nhận (sự kiện lặp — xem test/recurrence.int.spec.ts);
+    // rrule không hợp lệ → 422 INVALID_RECURRENCE; field lạ vẫn bị strict schema từ chối (400)
+    expectError(await client.post(`${API}/events`, { ...timed(cal.id), rrule: 'FREQ=HOURLY' }), 422, 'INVALID_RECURRENCE');
+    expectError(await client.post(`${API}/events`, { ...timed(cal.id), rrule: 'FREQ=DAILY;DTSTART:20270101T000000Z' }), 422, 'INVALID_RECURRENCE');
+    expectError(await client.post(`${API}/events`, { ...timed(cal.id), unknownField: 1 }), 400, 'VALIDATION_ERROR');
     // timezone rác
     expectError(await client.post(`${API}/events`, timed(cal.id, { timezone: 'Mars/Phobos' })), 400, 'VALIDATION_ERROR');
     // URL không phải http(s)
