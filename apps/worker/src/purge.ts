@@ -111,6 +111,16 @@ export async function purgeAccounts(
       if (folders.length) await prisma.folder.deleteMany({ where: { id: { in: folders.map((f) => f.id) } } });
     }
     await prisma.calendar.deleteMany({ where: { owner_id: u.id } });
+    // Ẩn danh hóa log append-only trước khi xóa user: chỉ được phép đưa các cột PII/user-ref về NULL
+    // (trigger forbid_mutation cho phép null-only update; FK ON DELETE SET NULL cũng dựa vào cơ chế này).
+    await prisma.$executeRaw`
+      UPDATE login_logs
+      SET user_id = NULL, email_attempted = NULL, ip_address = NULL, device_name = NULL, browser = NULL, os = NULL
+      WHERE user_id = ${u.id}::uuid`;
+    await prisma.$executeRaw`
+      UPDATE audit_logs
+      SET actor_id = NULL, target_user_id = NULL, ip_address = NULL, user_agent = NULL
+      WHERE actor_id = ${u.id}::uuid OR target_user_id = ${u.id}::uuid`;
     await prisma.user.delete({ where: { id: u.id } });
     purged += 1;
   }
